@@ -603,10 +603,10 @@
 		justify-content: center; background: var(--navy-dark); border-radius: 9px;
 	}
 	.rf-icon img { width: 18px; height: 18px; object-fit: contain; }
-	.rf-info { flex: 1; min-width: 0; }
+	.rf-info { flex: 1 1 140px; min-width: 0; }
 	.rf-desc { font-size: 12px; color: var(--grey-text); margin-top: 2px; }
 	.rf-meta { font-size: 12px; color: var(--grey-text); }
-	.rf-actions { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+	.rf-actions { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 	.rf-badge { display: inline-block; min-width: 72px; text-align: center; box-sizing: border-box; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 3px 8px; border-radius: 10px; }
 	.rf-badge.done { background: var(--green-lt); color: #15803d; }
 	.rf-badge.pending { background: var(--yellow-lt); color: #92400e; }
