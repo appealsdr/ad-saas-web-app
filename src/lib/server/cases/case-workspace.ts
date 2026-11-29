@@ -39,7 +39,8 @@ import {
 	updateCaseEstimatedRevenueAtRisk,
 	fetchCaseOnboarding,
 	saveCaseOnboarding,
-	findCaseStoreLookup
+	findCaseStoreLookup,
+	fetchCaseVersion
 } from '$lib/server/salesforce';
 import { putObject, deleteObject, getRegion } from '$lib/server/storage/s3';
 import { caseFileKey } from '$lib/server/storage/s3-paths';
@@ -214,7 +215,7 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 		throw error(502, UNVERIFIED_MESSAGE);
 	}
 
-	const [caseResult, onboarding, conversation, filesResult, historyResult, uploads, storeMetrics] = await Promise.all([
+	const [caseResult, onboarding, conversation, filesResult, historyResult, uploads, storeMetrics, versionResult] = await Promise.all([
 		fetchCase(caseId, ctx),
 		fetchCaseOnboarding(caseId, ctx),
 		loadConversationSafe(scope, user),
@@ -236,7 +237,8 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 					totalOpenCases: null,
 					totalCases: null,
 					storeHealth: null
-				})
+				}),
+		fetchCaseVersion(caseId, ctx)
 	]);
 
 	if (!caseResult.ok) {
@@ -326,6 +328,8 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 
 	return {
 		clientTodo,
+		/** What the page polls against to notice changes; null when it couldn't be read. */
+		version: versionResult.ok ? versionResult.version : null,
 		storeId: store.id,
 		storeName: store.name,
 		storeMarketplaces: store.marketplaces,

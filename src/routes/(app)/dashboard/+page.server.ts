@@ -285,6 +285,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 			recordTypeName: c.recordTypeName,
 			Status: c.Status,
 			Priority: c.Priority,
+			orderId: c.orderId,
+			asin: c.asin,
 			LastModifiedDate: c.LastModifiedDate,
 			steps: recentSteps.get(c.Id),
 			...caseStoreById.get(c.Id)

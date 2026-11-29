@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The full eight-column Cases table. Rows open the canonical case page. */
+	/** The full Cases table. Rows open the canonical case page. */
 	import { goto } from '$app/navigation';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
@@ -30,6 +30,8 @@
 				<th>Case #</th>
 				<th>Subject</th>
 				<th>Store</th>
+				<th>Order ID</th>
+				<th>ASIN</th>
 				<th>Service</th>
 				<th>Status</th>
 				<th>Priority</th>
@@ -68,6 +70,8 @@
 							<span class="store-orphan">Unlinked store</span>
 						{/if}
 					</td>
+					<td class="ref">{c.orderId ?? '—'}</td>
+					<td class="ref">{c.asin ?? '—'}</td>
 					<td>{c.recordTypeName ?? '—'}</td>
 					<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
 					<td>
@@ -106,6 +110,7 @@
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-weight: 600;
 	}
+	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {

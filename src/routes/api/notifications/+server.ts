@@ -80,7 +80,15 @@ export const GET: RequestHandler = async ({ locals }) => {
 			: Promise.resolve({ ok: true as const, messages: [] })
 	]);
 
-	type Item = { id: string; title: string; subtitle: string; href: string; createdAt: string | null };
+	type Item = {
+		id: string;
+		title: string;
+		subtitle: string;
+		preview?: string;
+		kind: 'message' | 'file';
+		href: string;
+		createdAt: string | null;
+	};
 	const items: Item[] = [];
 
 	if (storeFilesResult.ok) {
@@ -89,6 +97,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 			const store = storeBySfdcId.get(f.parentId) ?? null;
 			items.push({
 				id: f.id,
+				kind: 'file',
 				title: `Action required: ${f.name}`,
 				subtitle: store ? `Store: ${store.name}` : 'Store',
 				href: store ? `/stores/${store.id}` : '/stores',
@@ -103,6 +112,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 			const caseNumber = caseNumberById.get(f.parentId) ?? null;
 			items.push({
 				id: f.id,
+				kind: 'file',
 				title: `Action required: ${f.name}`,
 				subtitle: caseNumber ? `Case ${caseNumber}${store ? ` · ${store.name}` : ''}` : 'Case',
 				href: store ? `/stores/${store.id}/issues/${f.parentId}` : '/issues',
@@ -118,7 +128,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 			storeBySfdcId,
 			caseStoreById
 		});
-	items.push(...messageItems);
+	items.push(...messageItems.map((m) => ({ ...m, kind: 'message' as const })));
 
 	items.sort((a, b) => {
 		const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -129,6 +139,8 @@ export const GET: RequestHandler = async ({ locals }) => {
 	return json({
 		items: items.slice(0, NOTIFICATION_LIMIT).map(({ createdAt: _createdAt, ...rest }) => rest),
 		total: items.length,
+		/** Every pending id, so an older item moving up the list isn't announced as new. */
+		ids: items.map((i) => i.id),
 		/** Unread App Messages only — shown as the badge on the Messages tab. */
 		messages: messageItems.length
 	});

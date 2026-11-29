@@ -97,6 +97,8 @@ export type { ServiceCaseInput, ServiceCaseResult, ApiCaseInput } from './servic
 
 export { fetchCaseOnboarding, saveCaseOnboarding, listOnboardingStatusForCases } from './case-onboarding';
 export type { CaseOnboarding, OnboardingField, OnboardingFieldType } from './case-onboarding';
+export { fetchCaseVersion } from './case-version';
+export type { CaseVersionResult } from './case-version';
 export { getCaseSteps } from './case-steps';
 export type { CaseSteps } from './case-steps';
 

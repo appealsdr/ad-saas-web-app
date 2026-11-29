@@ -6,6 +6,7 @@
 	 * actions relative to the current route, which must expose createCaseActions().
 	 * Hosts should key it by case id so no state carries over between cases.
 	 */
+	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import CaseTimeline from '$components/cases/CaseTimeline.svelte';
 	import NotifyTechnicianDialog from '$components/cases/NotifyTechnicianDialog.svelte';
@@ -13,7 +14,9 @@
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import RequiredFiles from '$components/files/RequiredFiles.svelte';
 	import { isWaitingOnClient } from '$lib/cases/case-list';
+	import { watchCaseVersion } from '$lib/cases/refresh';
 	import { refreshAfterCaseMutation } from '$lib/cases/refresh-client';
+	import { refreshNotifications } from '$lib/stores/notifications';
 	import type { CaseWorkspaceData } from '$lib/server/cases/case-workspace';
 	import type { CaseActionForm } from '$lib/types/case-workspace';
 
@@ -26,6 +29,25 @@
 	export let backHref: string | null = null;
 	/** Runs after a successful change, before its result is shown. */
 	export let onMutated: () => Promise<unknown> = refreshAfterCaseMutation;
+
+	// ── Live updates: new messages, requested files and status changes ──
+	async function fetchVersion(): Promise<string | null> {
+		const res = await fetch(`/api/cases/${data.case.Id}/version`);
+		return res.ok ? ((await res.json()).version ?? null) : null;
+	}
+	onMount(() =>
+		watchCaseVersion({
+			fetchVersion,
+			shownVersion: () => data.version,
+			onChange: async () => {
+				// Notifications first: showing a new message here marks it as read.
+				await refreshNotifications({ fresh: true });
+				await onMutated();
+			},
+			win: window,
+			doc: document
+		})
+	);
 
 	// ── Onboarding information (Case.Case_Onboarding__c config) ──
 	let editingOnboarding = false;
@@ -126,10 +148,6 @@
 				{/if}
 			</div>
 			<div class="hero-meta">
-				{#if data.case.asin}
-					<span>ASIN</span>
-					<span class="asin-chip">{data.case.asin}</span>
-				{/if}
 				<span>
 					{data.storeMarketplaces?.split(';').join(', ') ?? '—'} · Opened {fmtDate(data.case.CreatedDate)} · Priority {data.case.Priority ?? '—'}
 				</span>
@@ -151,7 +169,7 @@
 						<li>Onboarding information not provided yet</li>
 					{/if}
 					{#each pendingFiles as f (f.id)}
-						<li>Not uploaded: {f.name}</li>
+						<li>Required: {f.name}</li>
 					{/each}
 				</ul>
 			{/if}
@@ -161,9 +179,17 @@
 				</div>
 			{/if}
 		</div>
-		<div class="rev-box">
-			<div class="rev-label">Estimated Revenue at Risk</div>
-			<div class="rev-amount">${revenueAtRisk.toLocaleString()}</div>
+		<div class="hero-side">
+			<div class="rev-box">
+				<div class="rev-label">Estimated Revenue at Risk</div>
+				<div class="rev-amount">${revenueAtRisk.toLocaleString()}</div>
+			</div>
+			<dl class="case-refs">
+				<dt>Order ID</dt>
+				<dd>{data.case.orderId || '—'}</dd>
+				<dt>ASIN</dt>
+				<dd>{data.case.asin || '—'}</dd>
+			</dl>
 		</div>
 		<!-- ── Onboarding information (only when the case has an onboarding config) ── -->
 			{#if onboarding}
@@ -324,8 +350,9 @@
 	/* Split view: the pane scrolls, and it is narrower than the window, so stack the
 	   two columns unless the screen is very wide. */
 	.content-area.split { flex: none; overflow: visible; padding: 16px 18px; }
-	.split .case-detail-grid { grid-template-columns: minmax(0, 1fr); }
-	@media (min-width: 1700px) { .split .case-detail-grid { grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); } }
+	/* Messages and documents stay side by side; they stack only in a phone-sized pane. */
+	.split .case-detail-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+	@media (max-width: 680px) { .split .case-detail-grid { grid-template-columns: minmax(0, 1fr); } }
 	.split-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 	.split-title { flex: 1 1 200px; min-width: 0; }
 	.split-title h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--navy); }
@@ -342,7 +369,7 @@
 		gap: 20px; align-items: stretch; margin-bottom: 20px;
 	}
 	.grid-col { min-width: 0; }
-	@media (max-width: 900px) { .case-detail-grid { grid-template-columns: 1fr; } }
+	@media (max-width: 900px) { .content-area:not(.split) .case-detail-grid { grid-template-columns: 1fr; } }
 
 	/* ── Breadcrumb + hero (Case Detail reference) ───────────── */
 	.hero {
@@ -358,11 +385,6 @@
 		display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
 		font-size: 13px; color: var(--grey-text);
 	}
-	.asin-chip {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-		background: var(--grey-bg); border: 1px solid var(--grey-line);
-		padding: 2px 8px; border-radius: 6px; color: var(--navy);
-	}
 	.hero-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 	.progress-segs { display: flex; gap: 4px; }
 	.progress-seg { width: 34px; height: 6px; border-radius: 3px; background: var(--grey-line); }
@@ -372,8 +394,12 @@
 	.rev-box {
 		background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
 		border-radius: 10px; padding: 10px 16px; color: white;
-		flex: 0 0 auto; margin-left: auto; text-align: right; align-self: flex-start;
+		text-align: right;
 	}
+	.hero-side { flex: 0 1 auto; min-width: 0; margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+	.case-refs { display: grid; grid-template-columns: auto auto; gap: 4px 10px; margin: 0; font-size: 13px; text-align: right; }
+	.case-refs dt { color: var(--grey-text); }
+	.case-refs dd { margin: 0; font-weight: 600; color: var(--navy); overflow-wrap: anywhere; }
 	/* Narrow detail pane: let the revenue box wrap under the title instead of covering it. */
 	.split .hero-main { flex-basis: 260px; }
 	.rev-label { font-size: 11px; color: rgba(255,255,255,.55); }

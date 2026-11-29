@@ -33,6 +33,7 @@ export const load: PageServerLoad = async (event) => {
 				{ key: 'Priority', label: 'Priority', value: c.Priority ?? '—', own: 'sf' as const, api: 'Case.Priority' },
 				{ key: 'Origin', label: 'Origin', value: c.Origin ?? '—', own: 'sf' as const, api: 'Case.Origin' },
 				{ key: 'Description', label: 'Description', value: c.Description ?? '—', own: 'sf' as const, api: 'Case.Description' },
+				{ key: 'OrderID', label: 'Order ID', value: c.orderId ?? '—', own: 'sf' as const, api: 'Case.Order_ID__c', mono: true },
 				{ key: 'ASIN', label: 'ASIN', value: c.asin ?? '—', own: 'sf' as const, api: 'Case.ASIN__c', mono: true },
 				{ key: 'Risk', label: 'Estimated revenue at risk', value: c.estimatedRevenueAtRisk == null ? '—' : `$${c.estimatedRevenueAtRisk.toLocaleString()}`, own: 'sf' as const, api: 'Case.Estimated_Revenue_at_Risk__c' }
 			] },

@@ -11,6 +11,7 @@ vi.mock('$lib/server/salesforce', () => ({
 	findCaseStoreLookup: m.lookup,
 	fetchCase: m.fetchCase,
 	listRequiredFilesForCase: m.listFiles,
+	fetchCaseVersion: async () => ({ ok: false }),
 	listCasesForStores: m.listCases,
 	getCaseSteps: async () => new Map(),
 	listAppMessages: m.messages,
