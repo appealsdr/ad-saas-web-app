@@ -24,6 +24,17 @@ async function salesforceIds(accountId: string, userId: string) {
 	return r ?? null;
 }
 
+/** For page loads: null (the box is hidden) when the state cannot be read, e.g. migration 047 has not run yet. */
+export async function loadCustomSubscriptionState(accountId: string, userId: string): Promise<CustomSubscriptionState | null> {
+	try {
+		return await getCustomSubscriptionState(accountId, userId);
+	} catch (e) {
+		const d = describeError(e);
+		await logError({ source: SOURCE, operation: 'load_state', accountId, userId, errorMessage: d.errorMessage, stack: d.stack });
+		return null;
+	}
+}
+
 export async function getCustomSubscriptionState(accountId: string, userId: string): Promise<CustomSubscriptionState> {
 	await sql`DELETE FROM custom_subscription_requests
 		WHERE account_id = ${accountId} AND closed_at IS NULL AND sfdc_opportunity_id IS NULL
