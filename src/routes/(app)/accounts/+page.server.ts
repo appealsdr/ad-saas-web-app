@@ -29,6 +29,7 @@ import {
 } from '$lib/server/messages/conversation';
 import { listSubscriptions } from '$lib/server/salesforce';
 import { getAccountSubscription } from '$lib/server/subscription';
+import { getCustomSubscriptionState } from '$lib/server/custom_subscription';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
@@ -139,11 +140,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 			: Promise.resolve([] as AccountContactRow[])
 	]);
 
-	const [categories, [storeCount]] = await Promise.all([
+	const [categories, stores, custom] = await Promise.all([
 		listSubscriptions().catch(() => []),
 		user.account_id
-			? sql<{ stores: number }[]>`SELECT count(*)::int AS stores FROM stores WHERE account_id = ${user.account_id}`
-			: Promise.resolve([{ stores: 0 }])
+			? sql<{ id: string; name: string }[]>`SELECT id, name FROM stores WHERE account_id = ${user.account_id} ORDER BY name`
+			: Promise.resolve([] as { id: string; name: string }[]),
+		user.account_id ? getCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null)
 	]);
 
 	// Account-level messages (Case_Message__c.Account__c). Streamed so the Account page
@@ -156,7 +158,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 		accountConversation,
 		plans: {
 			categories,
-			storeCount: storeCount.stores,
+			storeCount: stores.length,
+			stores: stores.map((s) => ({ id: s.id, name: s.name })),
+			custom,
 			activePlanEntryId: subscription?.pricebookEntryId ?? null,
 			activePlanName: subscription?.planName ?? null,
 			activePlanEndDate: subscription?.endDate?.toISOString().slice(0, 10) ?? null,
