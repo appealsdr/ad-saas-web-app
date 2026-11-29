@@ -201,7 +201,6 @@
 						<th>Order ID</th>
 						<th>ASIN</th>
 						<th>Status</th>
-						<th>Priority</th>
 						<th>Updated</th>
 					</tr>
 				</thead>
@@ -218,7 +217,6 @@
 							<td class="mono">{c.orderId ?? '—'}</td>
 							<td class="mono">{c.asin ?? '—'}</td>
 							<td><span class={`badge ${caseBadge(c.Status)}`}>{c.Status}</span></td>
-							<td>{c.Priority ?? '—'}</td>
 							<td>{fmtDateTime(c.LastModifiedDate)}</td>
 						</tr>
 					{/each}

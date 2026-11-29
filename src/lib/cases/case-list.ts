@@ -77,14 +77,6 @@ export function statusVariant(status: string): 'green' | 'orange' | 'grey' | 're
 	return 'grey'; // Open / New
 }
 
-export function priorityVariant(priority: string | null): 'red' | 'orange' | 'grey' {
-	if (!priority) return 'grey';
-	const p = priority.toLowerCase();
-	if (p.includes('critical') || p.includes('high')) return 'red';
-	if (p.includes('medium')) return 'orange';
-	return 'grey';
-}
-
 export function fmtDateShort(iso: string | null | undefined): string {
 	if (!iso) return '—';
 	try {

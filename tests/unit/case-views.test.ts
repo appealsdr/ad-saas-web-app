@@ -19,7 +19,7 @@ describe('CaseTable', () => {
 	const out = html(CaseTable, { cases: rows });
 	it('keeps the columns in order', () => {
 		const headers = [...out.matchAll(/<th(?![a-z])[^>]*>(.*?)<\/th>/g)].map((x) => x[1]);
-		expect(headers).toEqual(['Case #', 'Subject', 'Store', 'Order ID', 'ASIN', 'Service', 'Status', 'Priority', 'Opened', 'Last modified']);
+		expect(headers).toEqual(['Case #', 'Subject', 'Order ID', 'ASIN', 'Service', 'Status', 'Opened', 'Last modified', 'Store']);
 	});
 	it('links only linked cases to the canonical URL', () => {
 		expect(out).toContain('href="/stores/store-1/issues/500A"');

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
+	import CustomPricingBox from './CustomPricingBox.svelte';
+	import type { CustomSubscriptionState } from '$lib/custom-subscription';
 
 	export let categories: { category: string; products: any[] }[];
 	export let activePlanEntryId: string | null;
@@ -8,6 +10,8 @@
 	export let activePlanCancelling = false;
 	export let activeStripeSubscriptionId: string | null;
 	export let storeCount: number;
+	export let custom: CustomSubscriptionState | null = null;
+	export let stores: { id: string; name: string }[] = [];
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -132,6 +136,8 @@
 				{/each}
 			</div>
 		{/if}
+
+		{#if custom}<CustomPricingBox state={custom} {stores} />{/if}
 
 		<div class="faq">
 			<div class="faq-item"><div class="faq-q">What happens after 12 months?</div><div class="faq-a">It renews at the same price unless you cancel. We email you 30 days before.</div></div>

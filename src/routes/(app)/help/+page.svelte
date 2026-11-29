@@ -178,7 +178,7 @@
 		<h2>7. Tracking your cases</h2>
 		<p>
 			A <strong>case</strong> is an appeal or issue we're handling for one of your stores.
-			The <strong>Cases</strong> tab lists them all with their status and priority.
+			The <strong>Cases</strong> tab lists them all with their status.
 		</p>
 		<ol>
 			<li>Click a case to open its full detail page.</li>
