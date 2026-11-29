@@ -394,7 +394,6 @@
 						<th>ASIN</th>
 						<th>Service</th>
 						<th>Status</th>
-						<th>Priority</th>
 						<th>Opened</th>
 						<th>Last Modified</th>
 					</tr>
@@ -413,12 +412,11 @@
 							<td>{c.asin ?? '—'}</td>
 							<td>{c.recordTypeName ?? '—'}</td>
 							<td><span class={`badge ${badgeClass(c.Status)}`}>{c.Status}</span></td>
-							<td>{c.Priority ?? '—'}</td>
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 							<td>{fmtDateShort(c.LastModifiedDate)}</td>
 						</tr>
 					{:else}
-						<tr><td colspan="8" style="text-align:center;color:var(--grey-text);padding:20px">No cases in this category</td></tr>
+						<tr><td colspan="7" style="text-align:center;color:var(--grey-text);padding:20px">No cases in this category</td></tr>
 					{/each}
 				</tbody>
 			</table>

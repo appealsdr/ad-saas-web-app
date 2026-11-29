@@ -149,7 +149,7 @@
 			</div>
 			<div class="hero-meta">
 				<span>
-					{data.storeMarketplaces?.split(';').join(', ') ?? '—'} · Opened {fmtDate(data.case.CreatedDate)} · Priority {data.case.Priority ?? '—'}
+					{data.storeMarketplaces?.split(';').join(', ') ?? '—'} · Opened {fmtDate(data.case.CreatedDate)}
 				</span>
 			</div>
 			<div class="hero-progress">

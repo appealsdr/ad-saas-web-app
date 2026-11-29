@@ -27,7 +27,7 @@
 	<div class="empty">
 		<h2>No cases yet</h2>
 		<p>
-			No Salesforce Cases linked to any of your {storesTotal} store{storesTotal === 1 ? '' : 's'} yet.
+			No cases linked to any of your {storesTotal} store{storesTotal === 1 ? '' : 's'} yet.
 		</p>
 	</div>
 {:else if totalCount > 0 && shownCount === 0}
