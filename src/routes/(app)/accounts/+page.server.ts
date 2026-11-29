@@ -29,7 +29,7 @@ import {
 } from '$lib/server/messages/conversation';
 import { listSubscriptions } from '$lib/server/salesforce';
 import { getAccountSubscription } from '$lib/server/subscription';
-import { getCustomSubscriptionState } from '$lib/server/custom_subscription';
+import { loadCustomSubscriptionState } from '$lib/server/custom_subscription';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
@@ -145,7 +145,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		user.account_id
 			? sql<{ id: string; name: string }[]>`SELECT id, name FROM stores WHERE account_id = ${user.account_id} ORDER BY name`
 			: Promise.resolve([] as { id: string; name: string }[]),
-		user.account_id ? getCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null)
+		user.account_id ? loadCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null)
 	]);
 
 	// Account-level messages (Case_Message__c.Account__c). Streamed so the Account page

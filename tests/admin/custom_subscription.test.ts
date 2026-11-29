@@ -34,7 +34,7 @@ vi.mock('$lib/server/salesforce/client', async () => {
 
 import { sql } from '$lib/server/db';
 import { hasDb, makeAccount, makeStore, makeUser, uniq } from '../setup/db';
-import { getCustomSubscriptionState, parseCustomSubscriptionRequest, requestCustomSubscription } from '$lib/server/custom_subscription';
+import { getCustomSubscriptionState, loadCustomSubscriptionState, parseCustomSubscriptionRequest, requestCustomSubscription } from '$lib/server/custom_subscription';
 
 const d = describe.skipIf(!hasDb);
 const form = (over: Record<string, unknown> = {}) => parseCustomSubscriptionRequest({ termMonths: 12, needs: 'Weekly appeals', ...over });
@@ -58,6 +58,11 @@ describe('request validation', () => {
 
 d('custom subscription request', () => {
 	beforeEach(() => { Object.assign(sf, { created: [], updated: [], opp: null, contracts: [], otherOpen: false, createFails: false, down: false }); });
+
+	it('a state that cannot be read hides the box instead of failing the page', async () => {
+		const { user } = await client();
+		await expect(loadCustomSubscriptionState('not-a-uuid', user.id)).resolves.toBeNull();
+	});
 
 	it('creates one Opportunity with the client records, types it Subscription and locks the form', async () => {
 		const { account, user } = await client();
