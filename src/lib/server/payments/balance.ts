@@ -20,6 +20,7 @@ import { markSalesforceStatus, recordStripePayment, storePaidContract, type SfSt
 import { logError } from '../error_log';
 import { normalizeMethod, type FeeBreakdown } from '../../payments/fees';
 import { isSalesforceId, soqlString } from '../salesforce/soql';
+import { isSubscriptionContract } from '../salesforce/contract-type';
 
 export const STATUS_REQUEST = 'Request Payment';
 export const STATUS_INACTIVE = 'Not Active';
@@ -78,6 +79,10 @@ export async function createBalanceIntent(
 ): Promise<{ clientSecret: string; amountCents: number; currency: string; intentId: string; feeCents: number; chargeCents: number; fee: FeeBreakdown }> {
 	const p = owned.payment;
 	assertCollectible(p);
+	// A subscription contract is billed monthly (custom_billing.ts); charging it once here would bill it twice.
+	if (await isSubscriptionContract(p.Service_Contract__c!)) {
+		throw new BalanceError('This contract is billed as a subscription. Open the payment again to subscribe.', 409);
+	}
 	const baseCents = cents(p.Amount__c!);
 	const fee = feeForMethod(baseCents, 'card'); // re-priced when the client picks another payment method
 	const amountCents = baseCents; // the price

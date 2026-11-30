@@ -8,7 +8,7 @@
  * Sign-out and "exit view-as" forms are left alone.
  */
 const ALLOWED_ACTIONS = ['/auth/logout', '/auth/impersonation-exit'];
-const MUTATING_LINKS = ['/payments/pay/', '/checkout', 'step=connect']
+const MUTATING_LINKS = ['/payments/pay/', '/payments/subscribe/', '/checkout', 'step=connect']
 	.map((p) => `a[href*="${p}"]`)
 	.concat('a[href$="/services"]')
 	.join(',');

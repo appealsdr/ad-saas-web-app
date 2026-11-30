@@ -11,6 +11,10 @@
  *    $lib/server/checkout/fulfillment. If nothing could be stored the delivery
  *    fails, so Stripe sends the event again.
  *
+ *  - custom subscriptions (a Salesforce contract typed Subscription, see $lib/server/custom_billing):
+ *    checkout.session.completed activates it and sets its first Payment__c to Paid; each renewal invoice
+ *    settles the next unpaid Payment__c.
+ *
  *  - customer.subscription.updated — the customer cancels from Stripe's hosted
  *    Billing Portal (see /api/checkout/billing-portal) but keeps access until the
  *    paid period ends. The contract stays ACTIVE; its end date is set to the Stripe
@@ -42,6 +46,7 @@ import { getStripe } from '$lib/server/stripe';
 import { createPayment } from '$lib/server/salesforce';
 import { handleSubscriptionEnded, handleSubscriptionUpdated } from '$lib/server/subscription_lifecycle';
 import { applyBalancePaid, ensurePaymentStored } from '$lib/server/payments/balance';
+import { applyCustomRenewal, persistCustomSubscription } from '$lib/server/custom_billing';
 import { fulfillPaymentIntent, persistSubscriptionContract, type FulfillmentResult } from '$lib/server/checkout/fulfillment';
 import { sql } from '$lib/server/db';
 import { logError, describeError } from '$lib/server/error_log';
@@ -115,7 +120,10 @@ async function handleEvent(event: import('stripe').Stripe.Event): Promise<void> 
 
 	if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
 		const session = event.data.object as import('stripe').Stripe.Checkout.Session;
-		requireStored(await persistSubscriptionContract(session, { paidAt: new Date(event.created * 1000) }));
+		const paidAt = new Date(event.created * 1000);
+		requireStored(await persistSubscriptionContract(session, { paidAt }));
+		// A Salesforce-agreed monthly subscription (ignores every other session).
+		requireStored(await persistCustomSubscription(session, { paidAt }));
 	}
 
 	if (event.type === 'invoice.payment_succeeded') {
@@ -149,6 +157,9 @@ async function handleInvoicePaymentSucceeded(
 	// (see createServiceContractWithLines -> createPayment). Only later
 	// renewal charges need a webhook-driven Payment__c.
 	if (invoice.billing_reason !== 'subscription_cycle') return;
+
+	// A custom subscription settles the contract's existing monthly payments instead of always adding one.
+	if (await applyCustomRenewal(invoice, stripeEventId)) return;
 
 	// Stripe's newer Invoice shape nests the subscription under
 	// parent.subscription_details rather than a top-level `subscription` field.
