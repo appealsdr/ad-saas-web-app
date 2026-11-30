@@ -19,7 +19,7 @@
 			<li>Onboarding information not provided</li>
 		{/if}
 		{#each docs as name}
-			<li>Not uploaded: {name}</li>
+			<li>Required Files: {name}</li>
 		{/each}
 	</ul>
 {/if}

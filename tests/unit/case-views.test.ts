@@ -34,6 +34,14 @@ describe('CaseCompactList', () => {
 		for (const v of ['00012', 'Listing removed', 'Acme', 'Appeal', 'In Progress']) expect(out).toContain(v);
 		for (const v of ['High', '2026']) expect(out).not.toContain(v);
 	});
+	it('lists outstanding items under the subject, but not for closed cases', () => {
+		const steps = { pendingDocs: ['Invoice'], onboardingProvided: false };
+		const list = (status: string) => html(CaseCompactList, { cases: [row({ steps, Status: status })], hrefFor: () => '/x' });
+		const open = list('Draft');
+		expect(open.indexOf('Listing removed')).toBeLessThan(open.indexOf('Onboarding information not provided'));
+		expect(open).toMatch(/Required Files: (<!--[^>]*-->)*Invoice/);
+		expect(list('Closed')).not.toMatch(/Onboarding information|Required Files/);
+	});
 	it('shows each status as a badge, for unlinked cases too', () => {
 		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress/g)).toHaveLength(2);
 	});

@@ -169,7 +169,7 @@
 						<li>Onboarding information not provided yet</li>
 					{/if}
 					{#each pendingFiles as f (f.id)}
-						<li>Required: {f.name}</li>
+						<li>Required Files: {f.name}</li>
 					{/each}
 				</ul>
 			{/if}
