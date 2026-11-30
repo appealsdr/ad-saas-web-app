@@ -26,6 +26,7 @@ import { cancelServiceContract } from './salesforce';
 import { activateAccountSubscription, type FulfillmentResult } from './checkout/fulfillment';
 import { getOwnedPayment, BalanceError, STATUS_REQUEST, type OwnedPayment } from './payments/balance';
 import { savePayment, markSalesforceStatus } from './payments/records';
+import { readInvoiceRefs, syncContractRefs, syncPaymentRefs, type StripeRefs } from './payments/stripe_refs';
 import { CUSTOM_KEY_PREFIX, isCustomSubscriptionKey } from './custom_billing_key';
 import type { AccountCustomPlan } from '../custom-billing';
 
@@ -199,20 +200,12 @@ export async function startCustomSubscription(
 
 // ─── Fulfilment ───────────────────────────────────────────────────────────
 
-interface FirstCharge { reference: string; paymentIntentId: string | null }
+interface Charge { reference: string; paymentIntentId: string | null }
 
-/** The PaymentIntent behind an invoice (newer Stripe API shape); the invoice id when there is none. */
-async function chargeOfInvoice(invoiceRef: string | Stripe.Invoice | null | undefined, fallback: string): Promise<FirstCharge> {
-	const invoiceId = typeof invoiceRef === 'string' ? invoiceRef : invoiceRef?.id;
-	if (!invoiceId) return { reference: fallback, paymentIntentId: null };
-	const invoice = await getStripe().invoices.retrieve(invoiceId, { expand: ['payments'] });
-	const payment = invoice.payments?.data?.[0]?.payment;
-	const ref = payment?.type === 'payment_intent' ? payment.payment_intent : null;
-	const paymentIntentId = typeof ref === 'string' ? ref : (ref?.id ?? null);
-	return { reference: paymentIntentId ?? invoiceId, paymentIntentId };
-}
+/** The payment record's Stripe reference: the PaymentIntent, or the invoice id when nothing was charged. */
+const chargeOf = (refs: StripeRefs, fallback: string): Charge => ({ reference: refs.paymentIntentId ?? refs.invoiceId ?? fallback, paymentIntentId: refs.paymentIntentId });
 
-async function recordInApp(charge: FirstCharge, kind: 'subscription' | 'renewal', accountId: string, sfPaymentId: string | null, subscriptionId: string, contractId: string) {
+async function recordInApp(charge: Charge, kind: 'subscription' | 'renewal', accountId: string, sfPaymentId: string | null, subscriptionId: string, contractId: string) {
 	if (!charge.paymentIntentId) return;
 	try {
 		const pi = await getStripe().paymentIntents.retrieve(charge.paymentIntentId);
@@ -340,7 +333,7 @@ export async function persistCustomSubscription(session: Stripe.Checkout.Session
 			await getStripe().subscriptions.update(subscriptionId, { cancel_at: endOfDay(contract.EndDate), proration_behavior: 'none' });
 		}
 
-		const charge = await chargeOfInvoice(session.invoice, key);
+		const charge = chargeOf(await readInvoiceRefs(session.invoice), key);
 		const current = (await sfdcQuery<{ Status__c: string | null; Stripe_Payment_Intent_Id__c: string | null }>(
 			`SELECT Status__c, Stripe_Payment_Intent_Id__c FROM Payment__c WHERE Id = ${soqlString(sfPaymentId)} LIMIT 1`
 		)).records[0];
@@ -384,7 +377,8 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 	}
 	if (!isCustomSubscriptionKey(contract.stripe_payment_intent_id)) return false;
 
-	const charge = await chargeOfInvoice(invoice, invoice.id!);
+	const refs = await readInvoiceRefs(invoice, { subscriptionId, customerId: typeof invoice.customer === 'string' ? invoice.customer : (invoice.customer?.id ?? null) });
+	const charge = chargeOf(refs, invoice.id!);
 	const sfContractId = contract.sfdc_service_contract_id;
 	const paidAt = invoice.status_transitions?.paid_at ? new Date(invoice.status_transitions.paid_at * 1000) : new Date();
 	const done = await sfdcQuery<{ Id: string }>(
@@ -416,6 +410,8 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 			sfPaymentId = created.id;
 		}
 	}
+	await syncContractRefs(sfContractId, refs, contract.account_id);
+	await syncPaymentRefs(sfPaymentId!, refs, contract.account_id);
 	await recordInApp(charge, 'renewal', contract.account_id, sfPaymentId, subscriptionId, contract.id);
 	return true;
 }
