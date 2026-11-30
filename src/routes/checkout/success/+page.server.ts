@@ -23,6 +23,7 @@ import {
 	type FulfillmentResult
 } from '$lib/server/checkout/fulfillment';
 import { persistCustomSubscription } from '$lib/server/custom_billing';
+import { syncCheckoutRefs } from '$lib/server/payments/stripe_refs';
 import { logError, describeError } from '$lib/server/error_log';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
@@ -66,6 +67,11 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		const contractInfo =
 			(await persistCustomSubscription(session)) ??
 			(await persistSubscriptionContract(session, { fallbackUserId: locals.user?.id ?? null }));
+		// Best-effort here: the webhook repeats it until it succeeds, and the customer still sees their confirmation.
+		await syncCheckoutRefs(session).catch((e) => logError({
+			source: 'stripe.sf_sync', operation: 'checkout_references', severity: 'warn', userId: locals.user?.id ?? null,
+			errorMessage: describeError(e).errorMessage, context: { sessionId }
+		}));
 
 		return {
 			flow: 'checkout_session' as const,

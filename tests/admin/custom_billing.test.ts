@@ -250,8 +250,9 @@ d('renewals and endings', () => {
 		renewalCharge(pi2);
 		expect(await applyCustomRenewal(invoice(t.sub), 'evt_1')).toBe(true);
 		await applyCustomRenewal(invoice(t.sub), 'evt_1');
-		expect(m.updated.filter((u) => u.object === 'Payment__c')).toHaveLength(1);
-		expect(t.second).toMatchObject({ Status__c: 'Paid', Stripe_Payment_Intent_Id__c: pi2 });
+		expect(m.updated.filter((u) => u.object === 'Payment__c' && u.body.Status__c === 'Paid')).toHaveLength(1);
+		expect(t.second).toMatchObject({ Status__c: 'Paid', Stripe_Payment_Intent_Id__c: pi2, Stripe_Invoice_Id__c: expect.stringMatching(/^in_/) });
+		expect(m.updated).toContainEqual({ object: 'ServiceContract', id: t.contractId, body: { Stripe_Subscription_Id__c: t.sub } });
 		expect(m.created).toHaveLength(0);
 		renewalCharge('pi_r3_' + uniq());
 		await applyCustomRenewal(invoice(t.sub), 'evt_2');
