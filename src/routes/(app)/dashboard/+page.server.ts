@@ -223,7 +223,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 					: { key, scope: 'store', title: `Store: ${f.storeName ?? '—'}`, subtitle: null, href: f.href, todos: [] };
 			actionMap.set(key, a);
 		}
-		a.todos.push({ kind: 'file', text: `Not uploaded: ${f.name}` });
+		a.todos.push({ kind: 'file', text: `Required Files: ${f.name}` });
 	}
 	for (const [caseId, o] of onboardingStatus) {
 		if (o.provided) continue;
