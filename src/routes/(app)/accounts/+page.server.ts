@@ -30,6 +30,7 @@ import {
 import { listSubscriptions } from '$lib/server/salesforce';
 import { getAccountSubscription } from '$lib/server/subscription';
 import { loadCustomSubscriptionState } from '$lib/server/custom_subscription';
+import { loadAccountCustomPlan } from '$lib/server/custom_billing';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
@@ -140,12 +141,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 			: Promise.resolve([] as AccountContactRow[])
 	]);
 
-	const [categories, stores, custom] = await Promise.all([
+	const [categories, stores, custom, customPlan] = await Promise.all([
 		listSubscriptions().catch(() => []),
 		user.account_id
 			? sql<{ id: string; name: string }[]>`SELECT id, name FROM stores WHERE account_id = ${user.account_id} ORDER BY name`
 			: Promise.resolve([] as { id: string; name: string }[]),
-		user.account_id ? loadCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null)
+		user.account_id ? loadCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null),
+		user.account_id ? loadAccountCustomPlan(user.account_id) : Promise.resolve(null)
 	]);
 
 	// Account-level messages (Case_Message__c.Account__c). Streamed so the Account page
@@ -161,6 +163,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 			storeCount: stores.length,
 			stores: stores.map((s) => ({ id: s.id, name: s.name })),
 			custom,
+			customPlan,
+			activePlanIsCustom: subscription?.custom ?? false,
+			activePlanPrice: subscription?.price ?? null,
 			activePlanEntryId: subscription?.pricebookEntryId ?? null,
 			activePlanName: subscription?.planName ?? null,
 			activePlanEndDate: subscription?.endDate?.toISOString().slice(0, 10) ?? null,
@@ -216,9 +221,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 					planName: subscription.planName,
 					price: subscription.price,
 					renews: subscription.endDate.toISOString(),
-					cancelling: subscription.cancelling
+					cancelling: subscription.cancelling,
+					custom: subscription.custom
 				}
 			: null,
+		customPlan,
 		userRole: user.role as 'owner' | 'admin' | 'member',
 		googleLinked: !!googleLink,
 		accountContacts: contactRows.map((r) => ({

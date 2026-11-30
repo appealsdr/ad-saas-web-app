@@ -14,12 +14,13 @@ import type { RequestHandler } from './$types';
 import { getStripe } from '$lib/server/stripe';
 import { sql } from '$lib/server/db';
 import { logError, describeError } from '$lib/server/error_log';
+import { getAccountSubscription } from '$lib/server/subscription';
 
 export const POST: RequestHandler = async ({ locals, url }) => {
 	if (!locals.user) throw error(401, 'You must be signed in.');
 
-	const [row] = await sql<{ stripe_customer_id: string | null }[]>`
-		SELECT a.stripe_customer_id
+	const [row] = await sql<{ account_id: string; stripe_customer_id: string | null }[]>`
+		SELECT a.id AS account_id, a.stripe_customer_id
 		FROM users u JOIN accounts a ON a.id = u.account_id
 		WHERE u.id = ${locals.user.id}
 		LIMIT 1
@@ -34,10 +35,14 @@ export const POST: RequestHandler = async ({ locals, url }) => {
 	const origin = url.origin;
 	const returnUrl = `${origin}/accounts/subscription`;
 
+	// A negotiated subscription cannot be cancelled by the client: only open the payment method screen.
+	const custom = (await getAccountSubscription(row.account_id))?.custom;
+
 	try {
 		const portalSession = await getStripe().billingPortal.sessions.create({
 			customer: row.stripe_customer_id,
-			return_url: returnUrl
+			return_url: returnUrl,
+			...(custom ? { flow_data: { type: 'payment_method_update' as const } } : {})
 		});
 		return json({ url: portalSession.url });
 	} catch (e) {

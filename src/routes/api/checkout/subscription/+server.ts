@@ -15,6 +15,7 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getStripe } from '$lib/server/stripe';
 import { getOrCreateStripeCustomer } from '$lib/server/stripe_customer';
+import { standardPlanBlock } from '$lib/server/custom_billing';
 import { getCatalogProduct } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
 import { sql } from '$lib/server/db';
@@ -43,6 +44,9 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 		SELECT account_id FROM users WHERE id = ${locals.user.id} LIMIT 1
 	`;
 	if (!accountRow?.account_id) throw error(400, 'User has no account.');
+
+	const blocked = await standardPlanBlock(accountRow.account_id);
+	if (blocked) throw error(409, blocked);
 
 	const customerResult = await getOrCreateStripeCustomer(
 		accountRow.account_id,

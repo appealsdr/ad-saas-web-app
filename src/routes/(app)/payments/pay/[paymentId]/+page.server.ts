@@ -4,20 +4,26 @@ import { logError, describeError } from '$lib/server/error_log';
 import { sql } from '$lib/server/db';
 import { stripeFee } from '$lib/server/payments/fees';
 import { getOwnedPayment, STATUS_REQUEST } from '$lib/server/payments/balance';
+import { isSubscriptionContract } from '$lib/server/salesforce/contract-type';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
 	if (!locals.user) throw redirect(303, '/login');
 	const [u] = await sql<{ account_id: string | null }[]>`SELECT account_id FROM users WHERE id = ${locals.user.id} LIMIT 1`;
 	if (!u?.account_id) throw error(403, 'No account.');
 	let owned;
+	let subscription = false;
 	try {
 		owned = await getOwnedPayment(u.account_id, params.paymentId);
+		const contract = owned?.payment.Service_Contract__c;
+		if (contract && owned!.payment.Status__c !== 'Paid') subscription = await isSubscriptionContract(contract);
 	} catch (e) {
 		const d = describeError(e);
 		await logError({ source: 'payments.pay_page', operation: 'get_owned_payment', userId: locals.user.id, accountId: u.account_id, errorMessage: d.errorMessage, stack: d.stack, context: { paymentId: params.paymentId } });
 		throw error(502, 'Could not load this payment right now. Please try again.');
 	}
 	if (!owned) throw error(404, 'Payment not found.');
+	// Every Pay button leads here; a subscription contract is paid by subscribing instead.
+	if (subscription) throw redirect(303, `/payments/subscribe/${encodeURIComponent(owned.payment.Id)}`);
 	const p = owned.payment;
 	return {
 		contractId: owned.contractId,

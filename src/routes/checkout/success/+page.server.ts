@@ -22,6 +22,7 @@ import {
 	persistSubscriptionContract,
 	type FulfillmentResult
 } from '$lib/server/checkout/fulfillment';
+import { persistCustomSubscription } from '$lib/server/custom_billing';
 import { logError, describeError } from '$lib/server/error_log';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
@@ -62,7 +63,9 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			expand: ['line_items']
 		});
 
-		const contractInfo = await persistSubscriptionContract(session, { fallbackUserId: locals.user?.id ?? null });
+		const contractInfo =
+			(await persistCustomSubscription(session)) ??
+			(await persistSubscriptionContract(session, { fallbackUserId: locals.user?.id ?? null }));
 
 		return {
 			flow: 'checkout_session' as const,

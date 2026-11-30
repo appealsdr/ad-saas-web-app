@@ -130,7 +130,7 @@ async function isSuperseded(
  * Salesforce Store__c (Service_Contract__c + the "White_Glove" record type).
  * Best-effort in Salesforce — failures are logged, never fail the purchase.
  */
-async function activateAccountSubscription(
+export async function activateAccountSubscription(
 	accountId: string,
 	userId: string | null,
 	localContractId: string,
