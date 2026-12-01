@@ -18,6 +18,7 @@ import { sobjectUpdate } from '../salesforce/client';
 import { getStripe } from '../stripe';
 import { markSalesforceStatus, recordStripePayment, storePaidContract, type SfStatus } from './records';
 import { logError } from '../error_log';
+import { isUnfinished, listBalanceIntents, pendingPayment, PENDING_MESSAGE } from './balance_state';
 import { normalizeMethod, type FeeBreakdown } from '../../payments/fees';
 import { isSalesforceId, soqlString } from '../salesforce/soql';
 import { isSubscriptionContract } from '../salesforce/contract-type';
@@ -69,13 +70,15 @@ export class BalanceError extends Error {
 }
 
 /**
- * PaymentIntent for that exact record and amount. The idempotency key (record + amount) means a reload or a
- * second click returns the SAME PaymentIntent, so a balance can never be charged twice in parallel.
+ * The PaymentIntent for that exact record and amount. One record has at most one open payment: refused while an
+ * earlier one is processing, awaiting bank verification or already collected; otherwise the unfinished intent is
+ * reused, so a reload, a second click or a visit days later cannot charge the balance twice. The idempotency key
+ * covers requests that arrive at the same moment.
  */
 export async function createBalanceIntent(
 	owned: OwnedPayment,
 	user: { id: string; email: string; displayName?: string | null },
-	stripeCustomerId?: string
+	stripeCustomerId: string
 ): Promise<{ clientSecret: string; amountCents: number; currency: string; intentId: string; feeCents: number; chargeCents: number; fee: FeeBreakdown }> {
 	const p = owned.payment;
 	assertCollectible(p);
@@ -83,27 +86,50 @@ export async function createBalanceIntent(
 	if (await isSubscriptionContract(p.Service_Contract__c!)) {
 		throw new BalanceError('This contract is billed as a subscription. Open the payment again to subscribe.', 409);
 	}
+	const stripe = getStripe();
+	const earlier = await listBalanceIntents(stripeCustomerId, p.Id);
+	const pending = pendingPayment(earlier);
+	if (pending) throw new BalanceError(PENDING_MESSAGE[pending.kind], 409);
+
 	const baseCents = cents(p.Amount__c!);
 	const fee = feeForMethod(baseCents, 'card'); // re-priced when the client picks another payment method
 	const amountCents = baseCents; // the price
 	const chargeCents = fee.totalCents; // price + Stripe fee
-	const description = [p.Description__c?.trim() || 'Service balance', `Payment ${p.Name}`].join(' — ');
-	const intent = await getStripe().paymentIntents.create(
-		{
-			amount: chargeCents,
-			currency: owned.currency.toLowerCase(),
-			automatic_payment_methods: { enabled: true },
-			receipt_email: user.email,
-			description,
-			...(stripeCustomerId ? { customer: stripeCustomerId } : {}),
-			metadata: {
-				base_cents: String(baseCents), fee_cents: String(fee.feeCents), fee_method: fee.method,
-				kind: 'balance', payment_id: p.Id, payment_name: p.Name, contract_id: owned.contractId,
-				line_item_id: p.Contract_Line_Item__c ?? '', user_id: user.id, account_id: owned.accountId
-			}
-		},
-		{ idempotencyKey: `balance-${p.Id}-${chargeCents}` }
+	const currency = owned.currency.toLowerCase();
+	const feeMetadata = { fee_cents: String(fee.feeCents), fee_method: fee.method };
+
+	const unfinished = earlier.filter(isUnfinished);
+	const reusable = unfinished.find(
+		(i) => i.status !== 'requires_action' && Number(i.metadata.base_cents) === baseCents &&
+			i.currency === currency && i.metadata.user_id === user.id
 	);
+	// Anything else left open (an outdated amount, an abandoned card check) must not be completable any more.
+	for (const old of unfinished) if (old !== reusable) await stripe.paymentIntents.cancel(old.id);
+
+	let intent = reusable;
+	if (intent && intent.amount !== chargeCents) {
+		intent = await stripe.paymentIntents.update(intent.id, { amount: chargeCents, metadata: feeMetadata });
+	}
+	if (!intent) {
+		const description = [p.Description__c?.trim() || 'Service balance', `Payment ${p.Name}`].join(' — ');
+		intent = await stripe.paymentIntents.create(
+			{
+				amount: chargeCents,
+				currency,
+				automatic_payment_methods: { enabled: true },
+				receipt_email: user.email,
+				description,
+				customer: stripeCustomerId,
+				metadata: {
+					base_cents: String(baseCents), ...feeMetadata,
+					kind: 'balance', payment_id: p.Id, payment_name: p.Name, contract_id: owned.contractId,
+					line_item_id: p.Contract_Line_Item__c ?? '', user_id: user.id, account_id: owned.accountId
+				}
+			},
+			// The count changes once an intent exists, so a cancelled one is never returned again.
+			{ idempotencyKey: `balance-${p.Id}-${chargeCents}-${earlier.length}` }
+		);
+	}
 	if (!intent.client_secret) throw new BalanceError('Could not start the payment.', 502);
 	return { clientSecret: intent.client_secret, amountCents, currency: owned.currency, intentId: intent.id, feeCents: fee.feeCents, chargeCents, fee };
 }

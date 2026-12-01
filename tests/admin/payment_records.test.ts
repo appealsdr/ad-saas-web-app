@@ -211,4 +211,16 @@ d('Stripe webhook', () => {
 		await deliver(); // a duplicate of a processed event does nothing
 		expect(m.queries).toHaveLength(0);
 	});
+
+	it('records a failed payment in the error log and leaves the balance to be paid again', async () => {
+		const s = await scenario();
+		const pi = { ...s.pi, status: 'requires_payment_method', last_payment_error: { code: 'insufficient_funds', message: 'The account has insufficient funds.', payment_method: { type: 'us_bank_account' } } };
+		m.event = { id: 'evt_' + uniq(), type: 'payment_intent.payment_failed', data: { object: pi } };
+		expect((await deliver()).status).toBe(200);
+		const [row] = await sql<{ source: string; severity: string; error_code: string; error_message: string }[]>`
+			SELECT source, severity, error_code, error_message FROM error_log WHERE account_id = ${s.account.id} AND operation = 'payment_failed'`;
+		expect(row).toEqual({ source: 'payments.balance', severity: 'warn', error_code: 'insufficient_funds', error_message: 'The account has insufficient funds.' });
+		expect(m.payments.find((p) => p.Id === s.paymentId)!.Status__c).toBe('Request Payment');
+		expect(await sql`SELECT 1 FROM stripe_payments WHERE stripe_payment_intent_id = ${s.pi.id}`).toHaveLength(0);
+	});
 });
