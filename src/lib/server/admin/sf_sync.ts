@@ -21,7 +21,7 @@ import {
 	splitFullName
 } from '../salesforce/sync';
 import { createSalesforceStore, updateSalesforceStore } from '../salesforce/stores';
-import { createServiceContractWithLines, populateContract, recurringMonthDescription, addMonthsClamped, type ServiceContractInput } from '../salesforce/contracts';
+import { createServiceContractWithLines, populateContract, recurringMonthDescription, addMonthsClamped, contractTypeFor, CONTRACT_TYPE_FIELD, type ServiceContractInput } from '../salesforce/contracts';
 import { updateSalesforceAccount, updateSalesforceContact } from '../salesforce/records';
 import { logError } from '../error_log';
 import { recordAudit, type AuditActor } from './audit';
@@ -287,7 +287,7 @@ async function resyncStore(accountId: string, storeId: string, mode: SyncMode): 
 
 /**
  * Contract sync.
- *  update — push payment status / dates (and "Cancelled") to the existing ServiceContract.
+ *  update — push payment status / contract type / dates (and "Cancelled") to the existing ServiceContract.
  *  create — build the ServiceContract + line items in Salesforce from the local purchase record
  *           (same call the checkout uses), for purchases whose first sync failed. A cancelled
  *           or stale link is replaced by the new id.
@@ -306,7 +306,7 @@ async function resyncContract(accountId: string, contractId: string, mode: SyncM
 
 	if (mode === 'update') {
 		const date = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-		const body: Record<string, unknown> = { Payment_Status__c: c.payment_status, StartDate: date(c.start_date), EndDate: date(c.end_date) };
+		const body: Record<string, unknown> = { Payment_Status__c: c.payment_status, StartDate: date(c.start_date), EndDate: date(c.end_date), [CONTRACT_TYPE_FIELD]: contractTypeFor(c.kind) };
 		if ((c.status ?? '').toLowerCase() === 'cancelled') body.Status = 'Cancelled';
 		try {
 			await sobjectUpdate('ServiceContract', c.sfdc_service_contract_id!, body);

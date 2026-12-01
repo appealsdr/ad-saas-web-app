@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ created: [] as { object: string; body: Record<string, unknown>; id: string }[], n: 0 }));
+const m = vi.hoisted(() => ({ created: [] as { object: string; body: Record<string, unknown>; id: string }[], updated: [] as { object: string; body: unknown }[], n: 0 }));
 vi.mock('$lib/server/salesforce/client', async () => {
 	const actual = await vi.importActual<typeof import('$lib/server/salesforce/client')>('$lib/server/salesforce/client');
 	return {
@@ -9,6 +9,9 @@ vi.mock('$lib/server/salesforce/client', async () => {
 			const id = `${object.slice(0, 3)}${String(++m.n).padStart(12, '0')}`;
 			m.created.push({ object, body, id });
 			return { success: true, id, errors: [] };
+		}),
+		sobjectUpdate: vi.fn(async (object: string, _id: string, body: unknown) => {
+			m.updated.push({ object, body });
 		}),
 		sfdcQuery: vi.fn(async () => ({ records: [], done: true, totalSize: 0 }))
 	};
@@ -36,6 +39,23 @@ describe('deposit pricing', () => {
 		expect(dueNow({ unitPrice: 100, paymentType: 'Deposit', depositAmount: 250 })).toBe(100);
 		expect(dueNow({ unitPrice: 100, paymentType: 'Deposit', depositAmount: null })).toBe(100);
 	});
+});
+
+describe('contract type', () => {
+	beforeEach(() => { m.created.length = 0; m.updated.length = 0; m.n = 0; });
+
+	it.each([['subscription', 'Subscription'], ['service', 'Payment'], ['recurring', 'Payment']] as const)(
+		'a %s contract is typed %s after the insert',
+		async (kind, type) => {
+			await createServiceContractWithLines({
+				name: 'C', kind, sfdcAccountId: '001ACCOUNT0000001', sfdcContactId: null, sfdcStoreId: null, sfdcPricebook2Id: '01sPRICEBOOK0001',
+				startDate: new Date('2026-10-26T00:00:00Z'), termMonths: 3,
+				stripe: { paymentIntentId: 'pi_type', chargeId: null, amount: 100, currency: 'USD', receiptEmail: null, paymentMethodId: null, paymentMethodType: null },
+				lineItems: [{ pricebookEntryId: '01uAZ', quantity: 1, unitPrice: 100, name: 'Item' }]
+			});
+			expect(m.updated).toContainEqual({ object: 'ServiceContract', body: { Contract_Type__c: type } });
+		}
+	);
 });
 
 describe('subscription line items', () => {

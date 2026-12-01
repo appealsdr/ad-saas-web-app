@@ -178,7 +178,7 @@
 		<h2>7. Tracking your cases</h2>
 		<p>
 			A <strong>case</strong> is an appeal or issue we're handling for one of your stores.
-			The <strong>Cases</strong> tab lists them all with their status and priority.
+			The <strong>Cases</strong> tab lists them all with their status.
 		</p>
 		<ol>
 			<li>Click a case to open its full detail page.</li>
@@ -234,8 +234,13 @@
 			<li>From the <strong>Dashboard</strong>, click <strong>View &amp; pay →</strong> on an Outstanding Payment — or open <strong>Payments</strong> and click <strong>Pay</strong> on a Ready-to-pay invoice.</li>
 			<li>On the <strong>Pay balance</strong> screen, check the amount. If you pay by <strong>credit or debit card</strong>, a <strong>card processing fee</strong> (charged by Stripe) is shown as a separate line so you can see the exact total before you pay. Other payment methods, such as bank transfer, have <strong>no fee</strong>. Click <em>View full contract details</em> to see what the payment covers.</li>
 			<li>Choose your payment method and enter your details on the secure Stripe form.</li>
-			<li>Click the pay button. You'll see a confirmation page, and the invoice changes to <strong>Paid</strong>.</li>
+			<li>Click the pay button. A card payment is confirmed right away, and the invoice changes to <strong>Paid</strong>.</li>
 		</ol>
+		<p>
+			<strong>Bank payments take longer</strong>, usually several business days. The invoice changes to Paid once the money clears; until then
+			opening it shows that the payment is processing, so you don't need to pay again. You may first be asked to verify your bank account.
+			If a payment fails, the invoice can be paid again.
+		</p>
 		<div class="note">
 			Payments are processed securely by Stripe — we never see or store your full card number. If a payment shows <em>Not Active</em> or "isn't ready to be paid yet", there's nothing to do — it becomes payable once its case is completed or we request payment.
 		</div>

@@ -22,6 +22,9 @@ import {
 	persistSubscriptionContract,
 	type FulfillmentResult
 } from '$lib/server/checkout/fulfillment';
+import { persistCustomSubscription } from '$lib/server/custom_billing';
+import { syncCheckoutRefs } from '$lib/server/payments/stripe_refs';
+import { verificationOf } from '$lib/server/payments/balance_state';
 import { logError, describeError } from '$lib/server/error_log';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
@@ -45,6 +48,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			return {
 				flow: 'payment_intent' as const,
 				paymentStatus: pi.status,
+				verification: verificationOf(pi),
 				amountTotal: pi.amount,
 				currency: pi.currency,
 				customerEmail: pi.receipt_email,
@@ -62,11 +66,19 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			expand: ['line_items']
 		});
 
-		const contractInfo = await persistSubscriptionContract(session, { fallbackUserId: locals.user?.id ?? null });
+		const contractInfo =
+			(await persistCustomSubscription(session)) ??
+			(await persistSubscriptionContract(session, { fallbackUserId: locals.user?.id ?? null }));
+		// Best-effort here: the webhook repeats it until it succeeds, and the customer still sees their confirmation.
+		await syncCheckoutRefs(session).catch((e) => logError({
+			source: 'stripe.sf_sync', operation: 'checkout_references', severity: 'warn', userId: locals.user?.id ?? null,
+			errorMessage: describeError(e).errorMessage, context: { sessionId }
+		}));
 
 		return {
 			flow: 'checkout_session' as const,
 			paymentStatus: session.payment_status,
+			verification: null,
 			amountTotal: session.amount_total,
 			currency: session.currency,
 			customerEmail: session.customer_details?.email ?? null,

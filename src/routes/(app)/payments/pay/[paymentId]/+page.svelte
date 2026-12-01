@@ -50,7 +50,7 @@
 	};
 
 	onMount(async () => {
-		if (!data.payable) return;
+		if (!data.payable || data.pending) return;
 		try {
 			if (!PUBLIC_STRIPE_KEY) throw new Error('Payments are not configured (PUBLIC_STRIPE_KEY).');
 			stripe = await loadStripe(PUBLIC_STRIPE_KEY);
@@ -87,7 +87,7 @@
 		<a class="back" href="/payments">← Back to Payments</a>
 		<h1>{money(fee.totalCents / 100, data.currency)}</h1>
 		<p class="desc">{data.description}</p>
-		{#if data.fee > 0 && !data.paid && !clientSecret}
+		{#if data.fee > 0 && !data.paid && !data.pending && !clientSecret}
 			<p class="desc">{money(data.amount, data.currency)} balance + {money(data.fee, data.currency)} card processing fee (charged by Stripe)</p>
 		{/if}
 		{#if data.isDepositBalance}
@@ -104,9 +104,25 @@
 			<div class="alert alert-info">This payment has already been paid. Thank you.</div>
 		{:else if !data.payable}
 			<div class="alert alert-warn">This payment isn't ready to be paid yet. It becomes payable when its case is completed or a payment is requested — we'll let you know.</div>
+		{:else if data.pending?.kind === 'processing'}
+			<div class="alert alert-info">
+				<strong>Your payment is processing.</strong> You started it on {new Date(data.pending.startedAt).toLocaleDateString()}.
+				Bank payments can take several business days, and this will show as Paid once it clears. Please don't pay again.
+			</div>
+		{:else if data.pending?.kind === 'verification'}
+			<div class="alert alert-warn">
+				<strong>Verify your bank account to finish this payment.</strong> Stripe sends a small deposit to your account, usually within
+				1–2 business days, and emails you instructions.
+				{#if data.pending.url}<a href={data.pending.url} target="_blank" rel="noopener noreferrer">Verify your bank account →</a>{/if}
+			</div>
+		{:else if data.pending?.kind === 'received'}
+			<div class="alert alert-info">We have received your payment. It will show as Paid shortly. Please don't pay again.</div>
 		{:else if initError}
 			<div class="alert alert-error">{initError}</div>
 		{:else if clientSecret && stripe}
+			{#if data.lastFailure}
+				<div class="alert alert-error">Your last attempt did not go through: {data.lastFailure} You can try again.</div>
+			{/if}
 			<Elements {stripe} {clientSecret} bind:elements>
 				<form on:submit|preventDefault={submit}>
 					<FeeBreakdownView {fee} currency={data.currency} baseLabel="Balance" updating={feeUpdating} />

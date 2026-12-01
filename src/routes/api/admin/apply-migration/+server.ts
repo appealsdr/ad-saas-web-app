@@ -38,7 +38,8 @@ const MIGRATION_ALLOWLIST = [
 	// Apply in this order. Re-running 044 after 045 fails without changing anything (it cannot narrow the view).
 	'044_stripe_payment_records.sql',
 	'045_stripe_payment_import.sql',
-	'046_files_download_permission.sql'
+	'046_files_download_permission.sql',
+	'047_custom_subscription_requests.sql'
 ];
 
 function safeEqual(a: string, b: string): boolean {

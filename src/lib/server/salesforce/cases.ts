@@ -59,6 +59,10 @@ export interface CaseSummary {
 	CreatedDate: string;
 	LastModifiedDate: string;
 	recordTypeName: string | null;
+	/** Order_ID__c */
+	orderId: string | null;
+	/** ASIN__c — the Amazon listing this case is about, if set. */
+	asin: string | null;
 }
 
 export interface CaseDetail extends CaseSummary {
@@ -70,8 +74,6 @@ export interface CaseDetail extends CaseSummary {
 	OwnerId: string | null;
 	/** Estimated_Revenue_at_Risk__c */
 	estimatedRevenueAtRisk: number | null;
-	/** ASIN__c — the Amazon listing this case is about, if set. */
-	asin: string | null;
 }
 
 interface CaseRow {
@@ -83,6 +85,8 @@ interface CaseRow {
 	CreatedDate: string;
 	LastModifiedDate: string;
 	RecordType: { Name: string } | null;
+	Order_ID__c: string | null;
+	ASIN__c: string | null;
 }
 
 interface CaseDetailRow extends CaseRow {
@@ -93,7 +97,6 @@ interface CaseDetailRow extends CaseRow {
 	ContactId: string | null;
 	OwnerId: string | null;
 	Estimated_Revenue_at_Risk__c: number | null;
-	ASIN__c: string | null;
 }
 
 /** Case-scoped alias of the context-neutral AppMessage (kept for compatibility). */
@@ -124,7 +127,7 @@ export async function listCasesForStores(
 	const literals = soqlList(storeIds);
 	const soql = `
 		SELECT Id, CaseNumber, Subject, Status, Priority,
-		       CreatedDate, LastModifiedDate, RecordType.Name,
+		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c,
 		       ${CASE_STORE_FIELD}
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} IN (${literals})
@@ -146,6 +149,8 @@ export async function listCasesForStores(
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
 				recordTypeName: r.RecordType?.Name ?? null,
+				orderId: r.Order_ID__c ?? null,
+				asin: r.ASIN__c ?? null,
 				sfdcStoreId: r.Store__c
 			})
 		);
@@ -172,7 +177,7 @@ export async function listCasesForStore(
 	if (!isSalesforceId(sfdcStoreId)) return { ok: true, cases: [] };
 	const soql = `
 		SELECT Id, CaseNumber, Subject, Status, Priority,
-		       CreatedDate, LastModifiedDate, RecordType.Name
+		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} = ${soqlString(sfdcStoreId)}
 		ORDER BY CreatedDate DESC
@@ -189,7 +194,9 @@ export async function listCasesForStore(
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
-				recordTypeName: r.RecordType?.Name ?? null
+				recordTypeName: r.RecordType?.Name ?? null,
+				orderId: r.Order_ID__c ?? null,
+				asin: r.ASIN__c ?? null
 			})
 		);
 		return { ok: true, cases };
@@ -217,7 +224,7 @@ export async function fetchCase(
 	const fields = [
 		'Id', 'CaseNumber', 'Subject', 'Status', 'Priority',
 		'CreatedDate', 'LastModifiedDate', 'Description', 'Origin',
-		'Type', 'AccountId', 'ContactId', 'OwnerId', 'Estimated_Revenue_at_Risk__c', 'ASIN__c'
+		'Type', 'AccountId', 'ContactId', 'OwnerId', 'Estimated_Revenue_at_Risk__c', 'Order_ID__c', 'ASIN__c'
 	];
 	if (!isSalesforceId(caseId)) {
 		return { ok: false, error: 'Case not found in Salesforce.', notFound: true };
@@ -249,7 +256,8 @@ export async function fetchCase(
 				ContactId: row.ContactId,
 				OwnerId: row.OwnerId,
 				estimatedRevenueAtRisk: row.Estimated_Revenue_at_Risk__c,
-				asin: row.ASIN__c
+				orderId: row.Order_ID__c ?? null,
+				asin: row.ASIN__c ?? null
 			}
 		};
 	} catch (e) {

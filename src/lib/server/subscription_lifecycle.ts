@@ -17,6 +17,7 @@ import { sql } from './db';
 import { cancelServiceContract, setAccountActiveServiceContract, setStoreActiveServiceContract } from './salesforce';
 import { sobjectUpdate } from './salesforce/client';
 import { logError } from './error_log';
+import { isCustomSubscriptionKey } from './custom_billing_key';
 
 type SubShape = Pick<Stripe.Subscription, 'id' | 'cancel_at_period_end' | 'cancel_at'> & {
 	items?: { data?: { current_period_end?: number }[] };
@@ -43,11 +44,12 @@ interface ContractRow {
 	end_date: Date;
 	cancel_requested_at: Date | null;
 	sfdc_service_contract_id: string | null;
+	stripe_payment_intent_id: string;
 }
 
 async function findContract(stripeSubscriptionId: string): Promise<ContractRow | null> {
 	const [c] = await sql<ContractRow[]>`
-		SELECT id, account_id, status, end_date, cancel_requested_at, sfdc_service_contract_id
+		SELECT id, account_id, status, end_date, cancel_requested_at, sfdc_service_contract_id, stripe_payment_intent_id
 		FROM service_contracts WHERE stripe_subscription_id = ${stripeSubscriptionId} LIMIT 1`;
 	return c ?? null;
 }
@@ -71,6 +73,8 @@ export async function handleSubscriptionUpdated(sub: SubShape): Promise<'cancell
 	if (!c || c.status === 'cancelled') return 'unchanged';
 	const end = subscriptionEnd(sub);
 	if (!end) return 'unchanged';
+	// A custom subscription is created to stop at its contract's end date: that is not a cancellation.
+	if (isCustomSubscriptionKey(c.stripe_payment_intent_id) && !sub.cancel_at_period_end && sub.cancel_at != null && day(end) === day(c.end_date)) return 'unchanged';
 
 	if (isCancelling(sub)) {
 		if (c.cancel_requested_at && day(c.end_date) === day(end)) return 'unchanged'; // already applied
@@ -92,7 +96,7 @@ export async function handleSubscriptionUpdated(sub: SubShape): Promise<'cancell
 /** customer.subscription.deleted */
 export async function handleSubscriptionEnded(stripeSubscriptionId: string): Promise<void> {
 	const [c] = await sql<(ContractRow & { store_id: string | null })[]>`
-		SELECT id, account_id, store_id, status, end_date, cancel_requested_at, sfdc_service_contract_id
+		SELECT id, account_id, store_id, status, end_date, cancel_requested_at, sfdc_service_contract_id, stripe_payment_intent_id
 		FROM service_contracts WHERE stripe_subscription_id = ${stripeSubscriptionId} LIMIT 1`;
 	if (!c || c.status === 'cancelled') return; // nothing local, or already handled (idempotent)
 
@@ -108,7 +112,9 @@ export async function handleSubscriptionEnded(stripeSubscriptionId: string): Pro
 	await sql`UPDATE accounts SET active_subscription_contract_id = NULL WHERE id = ${c.account_id} AND active_subscription_contract_id = ${c.id}`;
 	if (c.store_id) await sql`UPDATE stores SET active_service_contract_id = NULL WHERE id = ${c.store_id} AND active_service_contract_id = ${c.id}`;
 
-	if (c.sfdc_service_contract_id) await cancelServiceContract(c.sfdc_service_contract_id, { accountId: c.account_id });
+	// A custom subscription that ran its full term completed normally: its Salesforce contract is not cancelled.
+	const completed = isCustomSubscriptionKey(c.stripe_payment_intent_id) && day(c.end_date) <= day(new Date());
+	if (c.sfdc_service_contract_id && !completed) await cancelServiceContract(c.sfdc_service_contract_id, { accountId: c.account_id });
 
 	// The account no longer has an active subscription in Salesforce either.
 	if (wasActive) {

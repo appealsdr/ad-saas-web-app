@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createRefresher, startVisiblePolling, watchFocusRevalidation, ISSUES_DEPENDENCY, CASE_DEPENDENCY } from '../../src/lib/cases/refresh';
+import { createRefresher, startVisiblePolling, watchCaseVersion, watchFocusRevalidation, ISSUES_DEPENDENCY, CASE_DEPENDENCY } from '../../src/lib/cases/refresh';
 
 const deps = (over: Partial<Parameters<typeof createRefresher>[0]> = {}) => {
 	const invalidate = vi.fn(async (_dep: string) => {});
@@ -108,5 +108,58 @@ describe('revalidation triggers', () => {
 		t = 20_000;
 		win.dispatchEvent(new Event('focus'));
 		expect(refresh).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('watchCaseVersion', () => {
+	afterEach(() => vi.useRealTimers());
+
+	const setup = (shown: string | null) => {
+		vi.useFakeTimers();
+		const dom = fakeDom();
+		const state = { shown, server: 'v1' as string | null };
+		const onChange = vi.fn(async () => void (state.shown = state.server));
+		const stop = watchCaseVersion({
+			fetchVersion: async () => state.server,
+			shownVersion: () => state.shown,
+			onChange,
+			win: dom.win,
+			doc: dom.doc,
+			intervalMs: 1000
+		});
+		return { ...dom, state, onChange, stop };
+	};
+
+	it('reloads only when the server version differs from the one on screen', async () => {
+		const w = setup('v1');
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(w.onChange).not.toHaveBeenCalled();
+		w.state.server = 'v2';
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(w.onChange).toHaveBeenCalledTimes(1);
+		w.stop();
+	});
+	it('uses the first check as the baseline when the shown version is unknown', async () => {
+		const w = setup(null);
+		w.onChange.mockImplementation(async () => {});
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(w.onChange).not.toHaveBeenCalled();
+		w.state.server = 'v2';
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(w.onChange).toHaveBeenCalledTimes(1);
+		w.stop();
+	});
+	it('ignores failed checks, and does nothing while hidden or after stopping', async () => {
+		const w = setup('v1');
+		w.state.server = null;
+		await vi.advanceTimersByTimeAsync(2000);
+		w.show('hidden');
+		w.state.server = 'v2';
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(w.onChange).not.toHaveBeenCalled();
+		w.stop();
+		w.show('visible');
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(w.onChange).not.toHaveBeenCalled();
 	});
 });

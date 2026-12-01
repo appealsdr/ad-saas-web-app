@@ -5,6 +5,8 @@
 export const ISSUES_DEPENDENCY = 'app:issues';
 export const CASE_DEPENDENCY = 'app:case';
 export const POLL_INTERVAL_MS = 30_000;
+export const CASE_CHECK_INTERVAL_MS = 15_000;
+export const NOTIFICATION_INTERVAL_MS = 30_000;
 
 export type CaseDependency = typeof ISSUES_DEPENDENCY | typeof CASE_DEPENDENCY;
 
@@ -97,5 +99,54 @@ export function startVisiblePolling(opts: {
 	return () => {
 		stop();
 		opts.doc.removeEventListener('visibilitychange', sync);
+	};
+}
+
+/**
+ * Poll the open case for changes (and check again on focus). `onChange` runs only
+ * when the server's version differs from the one on screen, so an unchanged case
+ * is never reloaded. A reload that fails is retried on the next check.
+ */
+export function watchCaseVersion(opts: {
+	fetchVersion: () => Promise<string | null>;
+	/** Version of the data on screen; null if unknown (the first check becomes the baseline). */
+	shownVersion: () => string | null;
+	onChange: () => Promise<unknown>;
+	win: Listenable;
+	doc: VisibleDocument;
+	intervalMs?: number;
+}): () => void {
+	let baseline: string | null = null;
+	let busy = false;
+	let stopped = false;
+
+	async function check() {
+		if (busy || stopped) return;
+		busy = true;
+		try {
+			const latest = await opts.fetchVersion();
+			if (latest === null || stopped) return;
+			const shown = opts.shownVersion() ?? (baseline ??= latest);
+			if (latest === shown) return;
+			baseline = latest;
+			await opts.onChange();
+		} catch {
+			// Offline or a blip: keep what's on screen.
+		} finally {
+			busy = false;
+		}
+	}
+
+	const refresh = () => void check();
+	const stopPolling = startVisiblePolling({
+		refresh,
+		doc: opts.doc,
+		intervalMs: opts.intervalMs ?? CASE_CHECK_INTERVAL_MS
+	});
+	const stopFocus = watchFocusRevalidation({ refresh, win: opts.win, doc: opts.doc });
+	return () => {
+		stopped = true;
+		stopPolling();
+		stopFocus();
 	};
 }

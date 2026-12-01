@@ -13,6 +13,9 @@ keys/*
 # User-uploaded files (swap for S3 in prod)
 uploads/
 
+# Test run reports
+tests/smoke/report/
+
 # Infra/runbook docs that contain credentials & resource secrets — never commit
 aws setup.md
 AWS_SETUP.md

@@ -21,7 +21,7 @@ export interface StoreExtra {
 	name: string; marketplaces: string | null; country: string | null; sellerId: string | null; storeEmail: string | null;
 	businessName: string | null; sellerPrimaryEmail: string | null; description: string | null; createdAt: string;
 	pocName: string | null; pocEmail: string | null; spapiStatus: string; spapiConnectedAt: string | null; spapiLastError: string | null;
-	cases: { id: string; number: string; service: string; status: string; priority: string | null; opened: string; modified: string }[];
+	cases: { id: string; number: string; service: string; status: string; priority: string | null; orderId: string | null; asin: string | null; opened: string; modified: string }[];
 	casesError: string | null;
 	docs: { kind: 'store' | 'case'; id: string; original_name: string; mime_type: string | null; size_bytes: string; sfdc_case_id: string | null; created_at: string }[];
 }
@@ -49,11 +49,11 @@ export const load: PageServerLoad = async (event) => {
 			SELECT 'case', d.id, d.original_name, d.mime_type, d.size_bytes::text, d.sfdc_case_id, d.created_at
 			FROM case_documents d WHERE d.store_id = ${id}
 			ORDER BY created_at DESC LIMIT 200`;
-		let cases: { id: string; number: string; service: string; status: string; priority: string | null; opened: string; modified: string }[] = [];
+		let cases: { id: string; number: string; service: string; status: string; priority: string | null; orderId: string | null; asin: string | null; opened: string; modified: string }[] = [];
 		let casesError: string | null = null;
 		if (record.sfdcId) {
 			const res = await listCasesForStore(record.sfdcId, { accountId });
-			if (res.ok) cases = res.cases.map((c) => ({ id: c.Id, number: c.CaseNumber, service: c.recordTypeName ?? c.Subject ?? '—', status: c.Status, priority: c.Priority, opened: c.CreatedDate, modified: c.LastModifiedDate }));
+			if (res.ok) cases = res.cases.map((c) => ({ id: c.Id, number: c.CaseNumber, service: c.recordTypeName ?? c.Subject ?? '—', status: c.Status, priority: c.Priority, orderId: c.orderId, asin: c.asin, opened: c.CreatedDate, modified: c.LastModifiedDate }));
 			else casesError = res.error;
 		}
 		if (s) {

@@ -5,6 +5,9 @@ const m = vi.hoisted(() => ({
 	updates: [] as { object: string; id: string; body: Record<string, unknown> }[],
 	creates: [] as { object: string; body: Record<string, unknown> }[],
 	stripeCreate: vi.fn(),
+	stripeList: vi.fn(),
+	stripeUpdate: vi.fn(),
+	stripeCancel: vi.fn(),
 	failUpdate: false
 }));
 vi.mock('$lib/server/salesforce/client', async () => {
@@ -24,7 +27,7 @@ vi.mock('$lib/server/salesforce/client', async () => {
 		})
 	};
 });
-vi.mock('$lib/server/stripe', () => ({ getStripe: () => ({ paymentIntents: { create: m.stripeCreate } }) }));
+vi.mock('$lib/server/stripe', () => ({ getStripe: () => ({ paymentIntents: { create: m.stripeCreate, list: m.stripeList, update: m.stripeUpdate, cancel: m.stripeCancel } }) }));
 
 import { sql } from '$lib/server/db';
 import { hasDb, makeAccount, uniq } from '../setup/db';
@@ -54,7 +57,11 @@ describe('who can pay', () => {
 });
 
 describe('Stripe payment uses the existing record', () => {
-	beforeEach(() => { m.stripeCreate.mockReset(); m.stripeCreate.mockResolvedValue({ id: 'pi_new', client_secret: 'secret_1' }); });
+	beforeEach(() => {
+		[m.stripeCreate, m.stripeList, m.stripeUpdate, m.stripeCancel].forEach((f) => f.mockReset());
+		m.stripeCreate.mockResolvedValue({ id: 'pi_new', client_secret: 'secret_1' });
+		m.stripeList.mockResolvedValue({ data: [], has_more: false });
+	});
 	const owned = (over: Record<string, unknown> = {}) => ({ payment: rec(over) as never, contractId: 'cid-1', currency: 'usd', accountId: 'acct' });
 
 	it("charges that record's amount and description and passes a stable reference", async () => {
@@ -64,10 +71,62 @@ describe('Stripe payment uses the existing record', () => {
 		expect(params).toMatchObject({ amount: 30927, currency: 'usd', customer: 'cus_1' });
 		expect(params.description).toContain('Remaining balance for A-Z Claims');
 		expect(params.metadata).toMatchObject({ kind: 'balance', base_cents: '30000', fee_cents: '927', payment_id: PID, contract_id: 'cid-1', line_item_id: '811LINE000000001' });
-		expect(opts.idempotencyKey).toBe(`balance-${PID}-30927`); // a reload returns the same PaymentIntent — no double charge
+		expect(opts.idempotencyKey).toBe(`balance-${PID}-30927-0`); // simultaneous requests get the same PaymentIntent
+	});
+
+	const earlier = (status: string, over: Record<string, unknown> = {}) => ({
+		id: 'pi_old_' + status, status, amount: 30927, currency: 'usd', created: 1790000000, client_secret: 'secret_old',
+		latest_charge: null, next_action: null,
+		metadata: { kind: 'balance', payment_id: PID, base_cents: '30000', user_id: 'u1' }, ...over
+	});
+	const holds = (...data: unknown[]) => m.stripeList.mockResolvedValue({ data, has_more: false });
+	const start = () => createBalanceIntent(owned(), { id: 'u1', email: 'a@b.test' }, 'cus_1');
+
+	it.each([
+		['processing', earlier('processing'), /already processing/],
+		['collected but not yet in Salesforce', earlier('succeeded'), /already received/],
+		['waiting for micro-deposits', earlier('requires_action', { next_action: { type: 'verify_with_microdeposits' } }), /verified/]
+	])('refuses a second payment while one is %s', async (_, intent, message) => {
+		holds(intent);
+		await expect(start()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(message) });
+		expect(m.stripeCreate).not.toHaveBeenCalled();
+		expect(m.stripeCancel).not.toHaveBeenCalled();
+	});
+	it('looks past the first page of the customer\'s payments', async () => {
+		m.stripeList
+			.mockResolvedValueOnce({ data: [earlier('succeeded', { id: 'pi_other', metadata: { kind: 'balance', payment_id: 'a1B000000000OTH' } })], has_more: true })
+			.mockResolvedValueOnce({ data: [earlier('processing')], has_more: false });
+		await expect(start()).rejects.toThrow(/already processing/);
+		expect(m.stripeList.mock.calls[1][0]).toMatchObject({ customer: 'cus_1', starting_after: 'pi_other' });
+	});
+	it('reuses an unfinished payment, even days later, and puts the card fee back', async () => {
+		holds(earlier('requires_payment_method', { amount: 30000 }));
+		m.stripeUpdate.mockResolvedValue({ id: 'pi_old_requires_payment_method', client_secret: 'secret_old' });
+		expect(await start()).toMatchObject({ intentId: 'pi_old_requires_payment_method', clientSecret: 'secret_old' });
+		expect(m.stripeUpdate).toHaveBeenCalledWith('pi_old_requires_payment_method', { amount: 30927, metadata: { fee_cents: '927', fee_method: 'card' } });
+		expect(m.stripeCreate).not.toHaveBeenCalled();
+	});
+	it('cancels an outdated or abandoned payment before starting a new one', async () => {
+		holds(
+			earlier('requires_payment_method', { metadata: { kind: 'balance', payment_id: PID, base_cents: '10000', user_id: 'u1' } }),
+			earlier('requires_action', { next_action: { type: 'use_stripe_sdk' } }),
+			earlier('canceled')
+		);
+		await start();
+		expect(m.stripeCancel.mock.calls.map((c) => c[0])).toEqual(['pi_old_requires_payment_method', 'pi_old_requires_action']);
+		expect(m.stripeCreate.mock.calls[0][1].idempotencyKey).toBe(`balance-${PID}-30927-3`);
+	});
+	it('allows a new payment after the earlier one was refunded', async () => {
+		holds(earlier('succeeded', { latest_charge: { refunded: true } }));
+		await expect(start()).resolves.toMatchObject({ intentId: 'pi_new' });
+	});
+	it('starts nothing when Stripe cannot say what is already there', async () => {
+		m.stripeList.mockRejectedValue(new Error('stripe down'));
+		await expect(start()).rejects.toThrow('stripe down');
+		expect(m.stripeCreate).not.toHaveBeenCalled();
 	});
 	it('refuses to start a payment unless Salesforce says Request Payment', async () => {
-		await expect(createBalanceIntent(owned({ Status__c: 'Not Active' }), { id: 'u1', email: 'a@b.test' })).rejects.toThrow(/not ready/);
+		await expect(createBalanceIntent(owned({ Status__c: 'Not Active' }), { id: 'u1', email: 'a@b.test' }, 'cus_1')).rejects.toThrow(/not ready/);
 		expect(m.stripeCreate).not.toHaveBeenCalled();
 	});
 });

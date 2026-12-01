@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The full eight-column Cases table. Rows open the canonical case page. */
+	/** The full Cases table. Rows open the canonical case page. */
 	import { goto } from '$app/navigation';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
@@ -8,7 +8,6 @@
 		fmtDateShort,
 		isResolved,
 		isWaitingOnClient,
-		priorityVariant,
 		statusVariant,
 		type IssueRow
 	} from '$lib/cases/case-list';
@@ -29,12 +28,13 @@
 			<tr>
 				<th>Case #</th>
 				<th>Subject</th>
-				<th>Store</th>
+				<th>Order ID</th>
+				<th>ASIN</th>
 				<th>Service</th>
 				<th>Status</th>
-				<th>Priority</th>
 				<th>Opened</th>
 				<th>Last modified</th>
+				<th>Store</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -58,6 +58,12 @@
 						{c.Subject ?? '—'}
 						<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
 					</td>
+					<td class="ref">{c.orderId ?? '—'}</td>
+					<td class="ref">{c.asin ?? '—'}</td>
+					<td>{c.recordTypeName ?? '—'}</td>
+					<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
+					<td>{fmtDateShort(c.CreatedDate)}</td>
+					<td>{fmtDateShort(c.LastModifiedDate)}</td>
 					<td>
 						{#if c.localStoreId && c.storeName}
 							<a class="store-link"
@@ -68,13 +74,6 @@
 							<span class="store-orphan">Unlinked store</span>
 						{/if}
 					</td>
-					<td>{c.recordTypeName ?? '—'}</td>
-					<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
-					<td>
-						{#if c.Priority}<Badge variant={priorityVariant(c.Priority)}>{c.Priority}</Badge>{:else}—{/if}
-					</td>
-					<td>{fmtDateShort(c.CreatedDate)}</td>
-					<td>{fmtDateShort(c.LastModifiedDate)}</td>
 				</tr>
 			{/each}
 		</tbody>
@@ -106,6 +105,7 @@
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-weight: 600;
 	}
+	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {

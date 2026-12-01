@@ -8,6 +8,7 @@ import type { PageServerLoad } from './$types';
 import { getStripe } from '$lib/server/stripe';
 import { sql } from '$lib/server/db';
 import { applyBalancePaid } from '$lib/server/payments/balance';
+import { verificationOf } from '$lib/server/payments/balance_state';
 import { logError, describeError } from '$lib/server/error_log';
 
 export const load: PageServerLoad = async ({ url, params, locals }) => {
@@ -25,7 +26,15 @@ export const load: PageServerLoad = async ({ url, params, locals }) => {
 			await applyBalancePaid(pi);
 			throw redirect(303, `/payments?paid=${encodeURIComponent(pi.metadata.payment_name || '1')}`);
 		}
-		throw redirect(303, `/payments?payment=${pi.status === 'processing' ? 'processing' : 'failed'}`);
+		if (pi.status === 'processing') throw redirect(303, '/payments?payment=processing');
+		// The pay page explains how to verify the bank account.
+		if (verificationOf(pi)) throw redirect(303, `/payments/pay/${encodeURIComponent(params.paymentId)}`);
+		await logError({
+			source: 'payments.balance', operation: 'return_not_completed', severity: 'warn', userId: locals.user.id, accountId: u?.account_id,
+			errorCode: pi.last_payment_error?.code, errorMessage: pi.last_payment_error?.message ?? `The payment was left ${pi.status}.`,
+			context: { paymentIntentId: pi.id, paymentId: params.paymentId, status: pi.status }
+		});
+		throw redirect(303, '/payments?payment=failed');
 	} catch (e) {
 		if (e && typeof e === 'object' && 'status' in e && 'location' in e) throw e; // a redirect
 		const d = describeError(e);

@@ -59,7 +59,7 @@
 	$: onContract(conId);
 	let toast: string | null = null;
 	const q = $page.url.searchParams;
-	const flash = q.get('paid') ? `Payment received — thank you. ${q.get('paid') !== '1' ? q.get('paid') + ' is now paid.' : ''}` : q.get('payment') === 'failed' ? 'The payment did not go through. You have not been charged — please try again.' : q.get('payment') === 'processing' ? 'Your payment is still processing. It will show as Paid shortly.' : null;
+	const flash = q.get('paid') ? `Payment received — thank you. ${q.get('paid') !== '1' ? q.get('paid') + ' is now paid.' : ''}` : q.get('payment') === 'failed' ? 'The payment did not go through. You have not been charged — please try again.' : q.get('payment') === 'processing' ? 'Your payment is processing. Bank payments can take several business days; it will show as Paid once it clears.' : null;
 
 	$: conById = new Map(data.contracts.flatMap((c) => (c.sfdcServiceContractId ? [[c.id, c], [c.sfdcServiceContractId, c]] : [[c.id, c]]) as [string, (typeof data.contracts)[number]][]));
 	// One canonical URL id per contract: its Salesforce id when it has one (same link from the dashboard).

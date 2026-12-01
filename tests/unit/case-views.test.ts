@@ -17,9 +17,9 @@ const html = (c: unknown, props: Record<string, unknown>) => render(c as never, 
 
 describe('CaseTable', () => {
 	const out = html(CaseTable, { cases: rows });
-	it('keeps the eight columns in order', () => {
+	it('keeps the columns in order', () => {
 		const headers = [...out.matchAll(/<th(?![a-z])[^>]*>(.*?)<\/th>/g)].map((x) => x[1]);
-		expect(headers).toEqual(['Case #', 'Subject', 'Store', 'Service', 'Status', 'Priority', 'Opened', 'Last modified']);
+		expect(headers).toEqual(['Case #', 'Subject', 'Order ID', 'ASIN', 'Service', 'Status', 'Opened', 'Last modified', 'Store']);
 	});
 	it('links only linked cases to the canonical URL', () => {
 		expect(out).toContain('href="/stores/store-1/issues/500A"');
@@ -33,6 +33,14 @@ describe('CaseCompactList', () => {
 	it('shows case number, subject, store, service and status only', () => {
 		for (const v of ['00012', 'Listing removed', 'Acme', 'Appeal', 'In Progress']) expect(out).toContain(v);
 		for (const v of ['High', '2026']) expect(out).not.toContain(v);
+	});
+	it('lists outstanding items under the subject, but not for closed cases', () => {
+		const steps = { pendingDocs: ['Invoice'], onboardingProvided: false };
+		const list = (status: string) => html(CaseCompactList, { cases: [row({ steps, Status: status })], hrefFor: () => '/x' });
+		const open = list('Draft');
+		expect(open.indexOf('Listing removed')).toBeLessThan(open.indexOf('Onboarding information not provided'));
+		expect(open).toMatch(/Required Files: (<!--[^>]*-->)*Invoice/);
+		expect(list('Closed')).not.toMatch(/Onboarding information|Required Files/);
 	});
 	it('shows each status as a badge, for unlinked cases too', () => {
 		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress/g)).toHaveLength(2);

@@ -2,6 +2,14 @@
 	import type { PageData } from './$types';
 	export let data: PageData;
 
+	const TITLES = { received: 'Payment received', processing: 'Payment processing', verification: 'Verify your bank account', failed: 'Payment did not go through' };
+	let outcome: keyof typeof TITLES;
+	$: outcome =
+		data.paymentStatus === 'paid' || data.paymentStatus === 'succeeded' ? 'received'
+		: data.verification ? 'verification'
+		: data.paymentStatus === 'requires_payment_method' || data.paymentStatus === 'canceled' ? 'failed'
+		: 'processing';
+
 	function formatAmount(amount: number | null, currency: string | null) {
 		if (amount == null || !currency) return '';
 		try {
@@ -15,18 +23,28 @@
 	}
 </script>
 
-<svelte:head><title>Payment received — Appeals Doctor</title></svelte:head>
+<svelte:head><title>{TITLES[outcome]} — Appeals Doctor</title></svelte:head>
 
 <div class="wrap">
 	<div class="card">
-		{#if data.paymentStatus === 'paid' || data.paymentStatus === 'succeeded'}
+		{#if outcome === 'received'}
 			<div class="ok-mark">✓</div>
-			<h1>Payment received</h1>
+			<h1>{TITLES.received}</h1>
 			<p class="sub">Thanks — your order is being processed.</p>
 		{:else}
-			<div class="pending-mark">…</div>
-			<h1>Payment processing</h1>
-			<p class="sub">Stripe is still finalizing your payment. You'll see it appear shortly.</p>
+			<div class="pending-mark">{outcome === 'failed' ? '!' : '…'}</div>
+			<h1>{TITLES[outcome]}</h1>
+			{#if outcome === 'processing'}
+				<p class="sub">Bank payments can take several business days. Your order appears once the payment clears, so please don't pay again.</p>
+			{:else if outcome === 'verification'}
+				<p class="sub">
+					Stripe sends a small deposit to your account, usually within 1–2 business days, and emails you instructions.
+					Your order appears once the payment clears.
+					{#if data.verification?.url}<a href={data.verification.url} target="_blank" rel="noopener noreferrer">Verify your bank account →</a>{/if}
+				</p>
+			{:else}
+				<p class="sub">You have not been charged. <a href="/stores">Choose your services again</a> to retry.</p>
+			{/if}
 		{/if}
 
 		<div class="details">

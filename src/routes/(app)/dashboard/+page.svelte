@@ -209,6 +209,8 @@
 						<tr>
 							<th>Case</th>
 							<th>Store</th>
+							<th>Order ID</th>
+							<th>ASIN</th>
 							<th>Status</th>
 							<th>Updated</th>
 						</tr>
@@ -228,6 +230,8 @@
 									<CaseStepsCell steps={c.steps} closed={/closed|resolved/i.test(c.Status)} />
 								</td>
 								<td>{c.storeName ?? '—'}</td>
+								<td class="muted-small">{c.orderId ?? '—'}</td>
+								<td class="muted-small">{c.asin ?? '—'}</td>
 								<td><span class={`badge ${badgeClass(c.Status)}`}>{c.Status}</span></td>
 								<td class="muted-small">{fmtRelative(c.LastModifiedDate)}</td>
 							</tr>
