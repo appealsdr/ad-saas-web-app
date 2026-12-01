@@ -77,6 +77,7 @@ beforeEach(() => {
 	m.stripe = {
 		paymentIntents: {
 			create: vi.fn(async () => ({ id: 'pi_once', client_secret: 'secret' })),
+			list: vi.fn(async () => ({ data: [], has_more: false })),
 			retrieve: vi.fn(async (id: string) => ({ id, status: 'succeeded', amount: 88000, currency: 'usd', metadata: {}, created: 1_900_000_000, latest_charge: null, payment_method: 'pm_1' }))
 		},
 		subscriptions: {
@@ -132,7 +133,7 @@ describe('contract type', () => {
 });
 
 d('one-time payment', () => {
-	const intent = (t: Setup) => createBalanceIntent({ payment: t.first as unknown as OwnedPayment['payment'], contractId: t.contractId, currency: 'usd', accountId: t.account.id }, t.buyer);
+	const intent = (t: Setup) => createBalanceIntent({ payment: t.first as unknown as OwnedPayment['payment'], contractId: t.contractId, currency: 'usd', accountId: t.account.id }, t.buyer, 'cus_1');
 	it('is refused for a subscription contract, without creating a charge', async () => {
 		await expect(intent(await setup())).rejects.toMatchObject({ status: 409 });
 		expect(m.stripe.paymentIntents.create).not.toHaveBeenCalled();

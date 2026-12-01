@@ -23,6 +23,9 @@
  *  - payment_intent.succeeded — a customer paid a deposit balance through the Pay button; the existing
  *    Payment__c is marked Paid with the Stripe details (never a new record; repeated events are no-ops).
  *
+ *  - payment_intent.payment_failed — a balance or checkout payment did not go through (a bank payment can fail
+ *    days later). Recorded in the error log; a balance stays 'Request Payment', so it can be paid again.
+ *
  *  - customer.subscription.deleted — the period ended (or immediate cancel). The
  *    contract is marked cancelled in the app and in Salesforce and the account no
  *    longer has an active subscription.
@@ -36,7 +39,7 @@
  *
  * Configure in the Stripe dashboard: endpoint URL = <origin>/api/stripe/webhook,
  * events = checkout.session.completed, checkout.session.async_payment_succeeded,
- * payment_intent.succeeded, customer.subscription.updated,
+ * payment_intent.succeeded, payment_intent.payment_failed, customer.subscription.updated,
  * customer.subscription.deleted, invoice.payment_succeeded. Copy the
  * signing secret into STRIPE_WEBHOOK_SECRET.
  */
@@ -121,6 +124,10 @@ async function handleEvent(event: import('stripe').Stripe.Event): Promise<void> 
 		requireStored(await fulfillPaymentIntent(pi));
 	}
 
+	if (event.type === 'payment_intent.payment_failed') {
+		await logPaymentFailure(event.data.object as import('stripe').Stripe.PaymentIntent);
+	}
+
 	if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
 		const session = event.data.object as import('stripe').Stripe.Checkout.Session;
 		const paidAt = new Date(event.created * 1000);
@@ -135,6 +142,27 @@ async function handleEvent(event: import('stripe').Stripe.Event): Promise<void> 
 		const invoice = event.data.object as import('stripe').Stripe.Invoice;
 		await handleInvoicePaymentSucceeded(invoice, event.id);
 	}
+}
+
+/** Payments the app itself started; subscription invoices carry no `kind` and are Stripe's to retry. */
+async function logPaymentFailure(pi: import('stripe').Stripe.PaymentIntent): Promise<void> {
+	const kind = pi.metadata?.kind;
+	if (!kind) return;
+	const balance = kind === 'balance';
+	// Only balance payments carry the app's own account id (checkout carries the Salesforce one).
+	const accountId = pi.metadata.account_id;
+	await logError({
+		source: balance ? 'payments.balance' : 'stripe.payment_intent',
+		operation: 'payment_failed',
+		severity: 'warn',
+		accountId: balance && /^[0-9a-f-]{36}$/i.test(accountId ?? '') ? accountId : null,
+		errorCode: pi.last_payment_error?.code,
+		errorMessage: pi.last_payment_error?.message ?? 'The payment did not go through.',
+		context: {
+			paymentIntentId: pi.id, kind, paymentId: pi.metadata.payment_id,
+			paymentMethodType: pi.last_payment_error?.payment_method?.type
+		}
+	});
 }
 
 /** Fail the delivery when a purchase could not be stored but may be on a retry. */

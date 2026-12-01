@@ -5,6 +5,23 @@ import { sql } from '$lib/server/db';
 import { stripeFee } from '$lib/server/payments/fees';
 import { getOwnedPayment, STATUS_REQUEST } from '$lib/server/payments/balance';
 import { isSubscriptionContract } from '$lib/server/salesforce/contract-type';
+import { lastFailure, listBalanceIntents, pendingPayment, type PendingPayment } from '$lib/server/payments/balance_state';
+
+/** What Stripe already holds for this record. Informational: the intent endpoint enforces it. */
+async function stripeProgress(accountId: string, paymentId: string, userId: string) {
+	const none = { pending: null as PendingPayment | null, lastFailure: null as string | null };
+	try {
+		const [a] = await sql<{ stripe_customer_id: string | null }[]>`SELECT stripe_customer_id FROM accounts WHERE id = ${accountId}`;
+		if (!a?.stripe_customer_id) return none;
+		const intents = await listBalanceIntents(a.stripe_customer_id, paymentId);
+		const pending = pendingPayment(intents);
+		return { pending, lastFailure: pending ? null : lastFailure(intents) };
+	} catch (e) {
+		const d = describeError(e);
+		await logError({ source: 'payments.pay_page', operation: 'read_progress', severity: 'warn', userId, accountId, errorMessage: d.errorMessage, context: { paymentId } });
+		return none;
+	}
+}
 
 export const load: PageServerLoad = async ({ params, locals }) => {
 	if (!locals.user) throw redirect(303, '/login');
@@ -25,7 +42,11 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	// Every Pay button leads here; a subscription contract is paid by subscribing instead.
 	if (subscription) throw redirect(303, `/payments/subscribe/${encodeURIComponent(owned.payment.Id)}`);
 	const p = owned.payment;
+	const progress = p.Status__c === STATUS_REQUEST
+		? await stripeProgress(u.account_id, p.Id, locals.user.id)
+		: { pending: null, lastFailure: null };
 	return {
+		...progress,
 		contractId: owned.contractId,
 		paymentId: p.Id,
 		name: p.Name,

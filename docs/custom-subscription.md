@@ -53,6 +53,6 @@ A missing field or permission does not stop payments. It is logged under `stripe
 
 1. In the Stripe mode whose keys the environment uses, open **Developers → Webhooks** and add or edit the endpoint `<app origin>/api/stripe/webhook`.
 2. API version `2026-05-27.dahlia`.
-3. Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.payment_succeeded`, `payment_intent.succeeded`, `customer.subscription.updated`, `customer.subscription.deleted`.
+3. Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.payment_succeeded`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`.
 4. Put the signing secret in `STRIPE_WEBHOOK_SECRET` and redeploy.
 5. In Stripe's delivery log, a real event must return 200. Failed deliveries are retried by Stripe.
