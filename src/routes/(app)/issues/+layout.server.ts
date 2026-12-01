@@ -21,6 +21,8 @@ import { listCasesForStores, getCaseSteps } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
 import { ISSUES_DEPENDENCY } from '$lib/cases/refresh';
 import { isResolved, type IssueRow } from '$lib/cases/case-list';
+import type { CaseView } from '$lib/cases/case-views';
+import { listCaseViews } from '$lib/server/cases/case-views';
 
 interface StoreRow {
 	id: string;
@@ -28,13 +30,31 @@ interface StoreRow {
 	sfdc_store_id: string | null;
 }
 
+/** Saved views never block the list: on failure the user just sees the standard views. */
+async function loadViews(userId: string, accountId: string): Promise<CaseView[]> {
+	try {
+		return await listCaseViews(accountId, userId);
+	} catch (e) {
+		const desc = describeError(e);
+		await logError({
+			source: 'cases.views',
+			operation: 'list',
+			userId,
+			errorMessage: desc.errorMessage,
+			stack: desc.stack
+		});
+		return [];
+	}
+}
+
 async function loadIssues(userId: string) {
 	const [user] = await sql<{ account_id: string | null }[]>`
 		SELECT account_id FROM users WHERE id = ${userId} LIMIT 1
 	`;
 	if (!user?.account_id) {
-		return { issues: [] as IssueRow[], storesError: null, storesTotal: 0 };
+		return { issues: [] as IssueRow[], storesError: null, storesTotal: 0, views: [] as CaseView[] };
 	}
+	const viewsPromise = loadViews(userId, user.account_id);
 
 	const stores = await sql<StoreRow[]>`
 		SELECT id, name, sfdc_store_id
@@ -59,7 +79,8 @@ async function loadIssues(userId: string) {
 		return {
 			issues: [] as IssueRow[],
 			storesError: result.error,
-			storesTotal: stores.length
+			storesTotal: stores.length,
+			views: await viewsPromise
 		};
 	}
 
@@ -77,7 +98,7 @@ async function loadIssues(userId: string) {
 		};
 	});
 
-	return { issues, storesError: null, storesTotal: stores.length };
+	return { issues, storesError: null, storesTotal: stores.length, views: await viewsPromise };
 }
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {
@@ -98,7 +119,8 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 		return {
 			issues: [] as IssueRow[],
 			storesError: 'Something went wrong. Please try again.' as string | null,
-			storesTotal: 0
+			storesTotal: 0,
+			views: [] as CaseView[]
 		};
 	}
 };
