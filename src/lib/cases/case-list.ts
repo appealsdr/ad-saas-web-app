@@ -5,6 +5,7 @@
  */
 import type { CaseSummaryWithStore } from '$lib/server/salesforce/cases';
 import type { CaseSteps } from '$lib/server/salesforce/case-steps';
+import type { CaseViewDraft } from './case-views';
 
 export interface IssueRow extends CaseSummaryWithStore {
 	localStoreId: string | null;
@@ -15,6 +16,9 @@ export interface IssueRow extends CaseSummaryWithStore {
 
 export type IssueFilter = 'all' | 'open' | 'in_progress' | 'waiting' | 'resolved';
 export type CaseViewMode = 'table' | 'split';
+
+/** The saved view shown when the URL names none (the built-in "Open" view). */
+export const DEFAULT_VIEW_ID = 'open';
 
 export const ISSUE_FILTERS: readonly { id: IssueFilter; label: string }[] = [
 	{ id: 'all', label: 'All' },
@@ -95,15 +99,20 @@ export function canonicalCaseHref(c: Pick<IssueRow, 'Id' | 'localStoreId'>): str
 
 export interface CaseListState {
 	view: CaseViewMode;
-	filter: IssueFilter;
+	/** Active saved view; omitted from the URL when it is the default one. */
+	viewId?: string;
+	/** Unsaved filter changes on top of the view (already normalised). */
+	draft?: CaseViewDraft;
 	query: string;
 	/** Selected case: a path segment in split view, `?case=` (remembered only) in table view. */
 	caseId?: string | null;
 }
 
-export function caseListHref({ view, filter, query, caseId }: CaseListState): string {
+export function caseListHref({ view, viewId, draft, query, caseId }: CaseListState): string {
 	const params = new URLSearchParams({ view });
-	if (filter !== 'all') params.set('status', filter);
+	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
+	if (draft?.statuses) params.set('status', draft.statuses.join(','));
+	if (draft?.recordTypes) params.set('types', draft.recordTypes.join('|'));
 	if (query !== '') params.set('q', query);
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
@@ -124,14 +133,20 @@ export function parseIssueFilter(value: string | null | undefined): IssueFilter 
 
 /**
  * URL wins; a selected-case route without `view` is split (the path asks for the
- * detail pane); otherwise the stored preference, otherwise Table.
+ * detail pane); otherwise the saved view's own layout, then the stored
+ * preference, otherwise Table.
  */
 export function resolveViewMode(input: {
 	urlView: string | null | undefined;
 	stored: CaseViewMode | null;
 	hasCaseRoute?: boolean;
+	/** The active saved view's default layout, if it has one. */
+	viewLayout?: CaseViewMode | null;
 }): CaseViewMode {
-	return parseViewMode(input.urlView) ?? (input.hasCaseRoute ? 'split' : (input.stored ?? 'table'));
+	return (
+		parseViewMode(input.urlView) ??
+		(input.hasCaseRoute ? 'split' : (input.viewLayout ?? input.stored ?? 'table'))
+	);
 }
 
 export const VIEW_STORAGE_KEY = 'cases:view:v1';

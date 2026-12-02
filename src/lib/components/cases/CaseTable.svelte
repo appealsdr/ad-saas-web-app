@@ -11,10 +11,15 @@
 		statusVariant,
 		type IssueRow
 	} from '$lib/cases/case-list';
+	import { ALL_COLUMNS, CASE_COLUMNS, type CaseColumnId } from '$lib/cases/case-views';
 
 	export let cases: IssueRow[] = [];
+	/** Columns to show, in the table's fixed order. Defaults to all. */
+	export let columns: readonly CaseColumnId[] = ALL_COLUMNS;
 	/** Case remembered from the split view; highlighted only. */
 	export let selectedId: string | null = null;
+
+	$: shown = CASE_COLUMNS.filter((c) => columns.includes(c.id));
 
 	function openRow(c: IssueRow) {
 		const href = canonicalCaseHref(c); // null: the SF Case exists but its store isn't local
@@ -26,15 +31,9 @@
 	<table class="data-table">
 		<thead>
 			<tr>
-				<th>Case #</th>
-				<th>Subject</th>
-				<th>Order ID</th>
-				<th>ASIN</th>
-				<th>Service</th>
-				<th>Status</th>
-				<th>Opened</th>
-				<th>Last modified</th>
-				<th>Store</th>
+				{#each shown as col (col.id)}
+					<th>{col.label}</th>
+				{/each}
 			</tr>
 		</thead>
 		<tbody>
@@ -47,33 +46,45 @@
 					aria-current={c.Id === selectedId ? 'true' : undefined}
 					on:click={() => openRow(c)}
 				>
-					<td class="case-num">
-						{#if href}
-							<a class="case-link" {href} data-sveltekit-preload-data="off" on:click|stopPropagation>{c.CaseNumber}</a>
-						{:else}
-							{c.CaseNumber}
+					{#each shown as col (col.id)}
+						{#if col.id === 'number'}
+							<td class="case-num">
+								{#if href}
+									<a class="case-link" {href} data-sveltekit-preload-data="off" on:click|stopPropagation>{c.CaseNumber}</a>
+								{:else}
+									{c.CaseNumber}
+								{/if}
+							</td>
+						{:else if col.id === 'subject'}
+							<td class="subject">
+								{c.Subject ?? '—'}
+								<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
+							</td>
+						{:else if col.id === 'orderId'}
+							<td class="ref">{c.orderId ?? '—'}</td>
+						{:else if col.id === 'asin'}
+							<td class="ref">{c.asin ?? '—'}</td>
+						{:else if col.id === 'service'}
+							<td>{c.recordTypeName ?? '—'}</td>
+						{:else if col.id === 'status'}
+							<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
+						{:else if col.id === 'opened'}
+							<td>{fmtDateShort(c.CreatedDate)}</td>
+						{:else if col.id === 'modified'}
+							<td>{fmtDateShort(c.LastModifiedDate)}</td>
+						{:else if col.id === 'store'}
+							<td>
+								{#if c.localStoreId && c.storeName}
+									<a class="store-link"
+										href={`/stores/${c.localStoreId}`}
+										on:click|stopPropagation
+									>{c.storeName}</a>
+								{:else}
+									<span class="store-orphan">Unlinked store</span>
+								{/if}
+							</td>
 						{/if}
-					</td>
-					<td class="subject">
-						{c.Subject ?? '—'}
-						<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
-					</td>
-					<td class="ref">{c.orderId ?? '—'}</td>
-					<td class="ref">{c.asin ?? '—'}</td>
-					<td>{c.recordTypeName ?? '—'}</td>
-					<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
-					<td>{fmtDateShort(c.CreatedDate)}</td>
-					<td>{fmtDateShort(c.LastModifiedDate)}</td>
-					<td>
-						{#if c.localStoreId && c.storeName}
-							<a class="store-link"
-								href={`/stores/${c.localStoreId}`}
-								on:click|stopPropagation
-							>{c.storeName}</a>
-						{:else}
-							<span class="store-orphan">Unlinked store</span>
-						{/if}
-					</td>
+					{/each}
 				</tr>
 			{/each}
 		</tbody>
