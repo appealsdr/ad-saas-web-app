@@ -39,7 +39,6 @@
 		countForFilters,
 		effectiveFilters,
 		findView,
-		isDraftModified,
 		normalizeDraft,
 		parseDraft,
 		recordTypeOptions,
@@ -83,7 +82,6 @@
 	$: activeView = findView(views, resolveViewId(views, params));
 	$: draft = normalizeDraft(activeView, parseDraft(params));
 	$: filters = effectiveFilters(activeView, draft);
-	$: modified = isDraftModified(activeView, draft);
 	$: urlView = parseViewMode(params.get('view'));
 	$: view = resolveViewMode({ urlView, stored, hasCaseRoute: !!routeCaseId, viewLayout: activeView.layout });
 	$: urlQuery = params.get('q') ?? '';
@@ -163,16 +161,9 @@
 
 	// ── Saved views: create / update / delete ──
 	let builder: { editing: CaseView | null; initial: Partial<CaseViewInput> } | null = null;
-	let savingView = false;
 
 	function openNewView() {
 		builder = { editing: null, initial: {} };
-	}
-	function openSaveAsNew() {
-		builder = {
-			editing: null,
-			initial: { recordTypes: filters.recordTypes, statuses: filters.statuses, columns: activeView.columns, layout: view }
-		};
 	}
 	function openEditView() {
 		builder = { editing: activeView, initial: {} };
@@ -222,34 +213,11 @@
 		void invalidate(ISSUES_DEPENDENCY);
 		return null;
 	}
-	/** "Update <view>": saves the unsaved filters into the active view. */
-	async function updateActiveView() {
-		if (!activeView.editable || savingView) return;
-		savingView = true;
-		const r = await viewRequest(`/api/cases/views/${activeView.id}`, 'PATCH', {
-			name: activeView.name,
-			scope: activeView.kind === 'shared' ? 'shared' : 'personal',
-			recordTypes: filters.recordTypes,
-			statuses: filters.statuses,
-			columns: activeView.columns,
-			layout: activeView.layout ?? view
-		});
-		savingView = false;
-		if (r.error || !r.json?.view) {
-			announcement = r.error ?? 'Could not update the view.';
-			return;
-		}
-		upsert(r.json.view as CaseView);
-		go({ draft: {} });
-		void invalidate(ISSUES_DEPENDENCY);
-	}
-
 	$: toolbarProps = {
 		views,
 		activeView,
 		viewCounts,
 		filters,
-		modified,
 		serviceOptions,
 		statusCounts,
 		query,
@@ -257,7 +225,6 @@
 		shownCount: visible.length,
 		totalCount: issues.length,
 		storesTotal,
-		saving: savingView,
 		onSearch,
 		onView: setView,
 		onSelectView: selectView,
@@ -265,10 +232,7 @@
 		onEditView: openEditView,
 		onToggleStatus,
 		onClearStatus,
-		onServices,
-		onReset: () => go({ draft: {} }),
-		onUpdateView: updateActiveView,
-		onSaveAsNew: openSaveAsNew
+		onServices
 	};
 
 	// ── Keep the URL explicit and consistent with the route ──
