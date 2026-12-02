@@ -4,14 +4,16 @@
 	 * +layout.svelte, which keeps them mounted while the selection changes.)
 	 */
 	import { page } from '$app/stores';
-	import { filterIssues, parseIssueFilter } from '$lib/cases/case-list';
+	import { allViews, applyFilters, effectiveFilters, findView, parseDraft, resolveViewId } from '$lib/cases/case-views';
 	import type { PageData } from './$types';
 
 	export let data: PageData;
 
-	$: selectable = filterIssues(
+	$: views = allViews(data.views);
+	$: activeView = findView(views, resolveViewId(views, $page.url.searchParams));
+	$: selectable = applyFilters(
 		data.issues,
-		parseIssueFilter($page.url.searchParams.get('status')),
+		effectiveFilters(activeView, parseDraft($page.url.searchParams)),
 		$page.url.searchParams.get('q') ?? ''
 	).some((c) => c.localStoreId);
 </script>
@@ -22,7 +24,7 @@
 		<p>Select a case from the list to see its details here.</p>
 	{:else}
 		<h2>Nothing to show</h2>
-		<p>No matching case can be opened. Try a different search or status.</p>
+		<p>No matching case can be opened. Try a different search or filter.</p>
 	{/if}
 </div>
 

@@ -2,11 +2,13 @@
 	/** A case that can't be opened: shown inside the detail pane, so the list survives. */
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { caseListHref, parseIssueFilter } from '$lib/cases/case-list';
+	import { caseListHref } from '$lib/cases/case-list';
+	import { parseDraft } from '$lib/cases/case-views';
 
 	$: backHref = caseListHref({
 		view: 'split',
-		filter: parseIssueFilter($page.url.searchParams.get('status')),
+		viewId: $page.url.searchParams.get('v') ?? undefined,
+		draft: parseDraft($page.url.searchParams),
 		query: $page.url.searchParams.get('q') ?? ''
 	});
 </script>

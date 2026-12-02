@@ -3,7 +3,8 @@
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
 	import CaseWorkspace from '$components/cases/CaseWorkspace.svelte';
-	import { caseListHref, matchesIssueFilter, parseIssueFilter, type IssueRow } from '$lib/cases/case-list';
+	import { caseListHref, type IssueRow } from '$lib/cases/case-list';
+	import { allViews, effectiveFilters, findView, matchesFilters, parseDraft, resolveViewId } from '$lib/cases/case-views';
 	import { CASE_DEPENDENCY } from '$lib/cases/refresh';
 	import { refreshCaseData } from '$lib/cases/refresh-client';
 	import type { CaseWorkspaceData } from '$lib/server/cases/case-workspace';
@@ -17,10 +18,14 @@
 	$: if (data.workspace) lastLoaded = data.workspace;
 	$: workspace = data.workspace ?? (lastLoaded?.case.Id === data.caseId ? lastLoaded : null);
 
-	$: filter = parseIssueFilter($page.url.searchParams.get('status'));
+	$: views = allViews(data.views);
+	$: activeView = findView(views, resolveViewId(views, $page.url.searchParams));
+	$: draft = parseDraft($page.url.searchParams);
+	$: filters = effectiveFilters(activeView, draft);
 	$: backHref = caseListHref({
 		view: 'split',
-		filter,
+		viewId: activeView.id,
+		draft,
 		query: $page.url.searchParams.get('q') ?? ''
 	});
 
@@ -30,7 +35,7 @@
 	let requested = '';
 	function reloadIfStale(row: IssueRow | undefined, shown: CaseWorkspaceData | null) {
 		if (!row || !shown || row.Id !== shown.case.Id) return;
-		if (!matchesIssueFilter(row.Status, filter)) return; // the selection is about to move on
+		if (!matchesFilters(row, filters)) return; // the selection is about to move on
 		if (!(Date.parse(row.LastModifiedDate) > Date.parse(shown.case.LastModifiedDate))) return;
 		const version = `${row.Id}:${row.LastModifiedDate}`;
 		if (version === requested) return;

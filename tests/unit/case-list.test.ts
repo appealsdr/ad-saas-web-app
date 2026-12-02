@@ -72,6 +72,8 @@ describe('URL state and view preference', () => {
 		expect(resolveViewMode({ urlView: 'table', stored: 'split' })).toBe('table');
 		expect(resolveViewMode({ urlView: 'junk', stored: 'split' })).toBe('split');
 		expect(resolveViewMode({ urlView: null, stored: 'table', hasCaseRoute: true })).toBe('split');
+		expect(resolveViewMode({ urlView: null, stored: 'table', viewLayout: 'split' })).toBe('split');
+		expect(resolveViewMode({ urlView: 'table', stored: null, viewLayout: 'split' })).toBe('table');
 	});
 	it('round-trips the preference under a versioned key and survives blocked storage', () => {
 		const map = new Map<string, string>();
@@ -85,11 +87,16 @@ describe('URL state and view preference', () => {
 		expect(readStoredView(blocked)).toBeNull();
 		expect(() => writeStoredView(blocked, 'table')).not.toThrow();
 	});
-	it('builds list and selection links that keep search and badge', () => {
-		expect(caseListHref({ view: 'table', filter: 'all', query: '' })).toBe('/issues?view=table');
-		expect(caseListHref({ view: 'split', filter: 'waiting', query: 'a & b', caseId: '500A' })).toBe('/issues/500A?view=split&status=waiting&q=a+%26+b');
-		expect(caseListHref({ view: 'table', filter: 'open', query: '', caseId: '500A' })).toBe('/issues?view=table&status=open&case=500A');
-		expect(caseListHref({ view: 'split', filter: 'all', query: '', caseId: null })).toBe('/issues?view=split');
+	it('builds list and selection links that keep view, unsaved filters and search', () => {
+		expect(caseListHref({ view: 'table', query: '' })).toBe('/issues?view=table');
+		expect(caseListHref({ view: 'table', viewId: 'open', query: '' })).toBe('/issues?view=table');
+		expect(caseListHref({ view: 'split', viewId: 'closed', draft: { statuses: ['waiting'] }, query: 'a & b', caseId: '500A' })).toBe(
+			'/issues/500A?view=split&v=closed&status=waiting&q=a+%26+b'
+		);
+		expect(caseListHref({ view: 'table', draft: { recordTypes: ['Appeal', 'Suspension'] }, query: '', caseId: '500A' })).toBe(
+			'/issues?view=table&types=Appeal%7CSuspension&case=500A'
+		);
+		expect(caseListHref({ view: 'split', query: '', caseId: null })).toBe('/issues?view=split');
 	});
 	it('only links cases whose store is local', () => {
 		expect(canonicalCaseHref({ Id: '500A', localStoreId: 's1' })).toBe('/stores/s1/issues/500A');

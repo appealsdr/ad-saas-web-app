@@ -17,6 +17,10 @@ const html = (c: unknown, props: Record<string, unknown>) => render(c as never, 
 
 describe('CaseTable', () => {
 	const out = html(CaseTable, { cases: rows });
+	it('shows only the chosen columns, in the fixed order', () => {
+		const some = html(CaseTable, { cases: rows, columns: ['store', 'number', 'status'] });
+		expect([...some.matchAll(/<th(?![a-z])[^>]*>(.*?)<\/th>/g)].map((x) => x[1])).toEqual(['Case #', 'Status', 'Store']);
+	});
 	it('keeps the columns in order', () => {
 		const headers = [...out.matchAll(/<th(?![a-z])[^>]*>(.*?)<\/th>/g)].map((x) => x[1]);
 		expect(headers).toEqual(['Case #', 'Subject', 'Order ID', 'ASIN', 'Service', 'Status', 'Opened', 'Last modified', 'Store']);
@@ -54,11 +58,42 @@ describe('CaseCompactList', () => {
 });
 
 describe('toolbar and states', () => {
-	it('exposes the view selector and badges as pressed buttons', () => {
-		const out = html(CaseListToolbar, { view: 'split', filter: 'waiting', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1 });
-		expect(out).toContain('aria-label="View"');
-		expect(out.match(/aria-pressed="true"/g)).toHaveLength(2);
+	const views = [
+		{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting'], columns: [], layout: null, editable: false },
+		{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['resolved'], columns: [], layout: null, editable: false },
+		{ id: 'v1', name: 'Suspensions', kind: 'shared', recordTypes: ['Suspension'], statuses: [], columns: [], layout: 'table', editable: true }
+	];
+	const toolbar = (over: Record<string, unknown> = {}) =>
+		html(CaseListToolbar, {
+			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [] },
+			statusCounts: { open: 1, in_progress: 1, waiting: 0, resolved: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
+		});
+	it('shows standard and saved views as tabs, the active one pressed', () => {
+		const out = toolbar();
+		for (const v of ['Open', 'Closed', 'Suspensions', 'New view']) expect(out).toContain(v);
+		expect(out).toContain('Shared view: ');
 		expect(out).toContain('value="abc"');
+		expect(out).toMatch(/class="tab[^"]*active[^"]*"[^>]*aria-pressed="true"/);
+	});
+	it('offers only the view\'s own statuses as chips, with counts', () => {
+		const out = toolbar();
+		expect(out).toContain('Waiting on client');
+		expect(out).not.toContain('Resolved');
+		expect(toolbar({ activeView: views[1] })).toContain('Resolved');
+	});
+	it('marks the layout switch and shows Edit view only for views the user can edit', () => {
+		expect(toolbar()).toContain('aria-label="Layout"');
+		expect(toolbar()).toContain('Standard view');
+		expect(toolbar()).not.toContain('Edit view');
+		expect(toolbar({ activeView: views[2] })).toContain('Edit view');
+	});
+	it('shows the unsaved-changes strip only when filters changed', () => {
+		expect(toolbar()).not.toContain('Filters changed');
+		const out = toolbar({ modified: true, activeView: views[2] });
+		expect(out).toContain('Filters changed');
+		expect(out).toContain('Save as new view');
+		expect(out).toContain('Update');
+		expect(toolbar({ modified: true })).not.toContain('Update');
 	});
 	it.each([
 		[{ storesTotal: 0 }, 'No stores yet'],
