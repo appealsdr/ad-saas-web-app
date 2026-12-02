@@ -87,13 +87,9 @@ describe('toolbar and states', () => {
 		expect(toolbar()).not.toContain('Edit view');
 		expect(toolbar({ activeView: views[2] })).toContain('Edit view');
 	});
-	it('shows the unsaved-changes strip only when filters changed', () => {
+	it('has no unsaved-changes strip', () => {
 		expect(toolbar()).not.toContain('Filters changed');
-		const out = toolbar({ modified: true, activeView: views[2] });
-		expect(out).toContain('Filters changed');
-		expect(out).toContain('Save as new view');
-		expect(out).toContain('Update');
-		expect(toolbar({ modified: true })).not.toContain('Update');
+		expect(toolbar()).not.toContain('Save as new view');
 	});
 	it.each([
 		[{ storesTotal: 0 }, 'No stores yet'],

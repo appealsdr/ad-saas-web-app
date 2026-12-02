@@ -1,8 +1,7 @@
 <script lang="ts">
 	/**
 	 * Cases header bar, shared by both layouts: view tabs (standard + saved), search, Service filter,
-	 * status chips, layout switch and counts. A change to the filters that isn't saved shows a strip
-	 * to reset it, update the view, or save it as a new one.
+	 * status chips, layout switch and counts.
 	 */
 	import type { CaseViewMode } from '$lib/cases/case-list';
 	import {
@@ -20,7 +19,6 @@
 	/** Cases per view id (no search applied). */
 	export let viewCounts: Record<string, number> = {};
 	export let filters: CaseViewFilters = { recordTypes: [], statuses: [] };
-	export let modified = false;
 	export let serviceOptions: string[] = [];
 	export let statusCounts: Record<StatusGroup, number> = { open: 0, in_progress: 0, waiting: 0, resolved: 0 };
 
@@ -29,7 +27,6 @@
 	export let shownCount = 0;
 	export let totalCount = 0;
 	export let storesTotal = 0;
-	export let saving = false;
 
 	export let onSearch: (query: string) => void = () => {};
 	export let onView: (view: CaseViewMode) => void = () => {};
@@ -39,9 +36,6 @@
 	export let onToggleStatus: (group: StatusGroup) => void = () => {};
 	export let onClearStatus: () => void = () => {};
 	export let onServices: (types: string[]) => void = () => {};
-	export let onReset: () => void = () => {};
-	export let onUpdateView: () => void = () => {};
-	export let onSaveAsNew: () => void = () => {};
 
 	const LAYOUTS: { id: CaseViewMode; label: string }[] = [
 		{ id: 'table', label: 'Table' },
@@ -125,21 +119,6 @@
 	{/if}
 </div>
 
-{#if modified}
-	<div class="strip" role="status">
-		<span><strong>Filters changed.</strong> Not saved to “{activeView.name}” yet.</span>
-		<span class="actions">
-			<button type="button" class="link" on:click={onReset}>Reset</button>
-			{#if activeView.editable}
-				<button type="button" class="btn btn-outline btn-sm" data-mutates disabled={saving} on:click={onUpdateView}>
-					{saving ? 'Saving…' : `Update “${activeView.name}”`}
-				</button>
-			{/if}
-			<button type="button" class="btn btn-primary btn-sm" on:click={onSaveAsNew}>Save as new view…</button>
-		</span>
-	</div>
-{/if}
-
 <style>
 	.views { margin-bottom: 12px; border-bottom: 1px solid var(--grey-line); }
 	.tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; }
@@ -193,11 +172,5 @@
 	.dot-resolved { background: var(--green); }
 	.link { border: none; background: transparent; color: var(--navy); font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 6px 8px; }
 
-	.strip {
-		display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
-		background: var(--yellow-lt); border: 1px solid #f3dda0; border-radius: var(--radius-sm);
-		padding: 8px 14px; font-size: 13px; color: #5c3d00;
-	}
-	.strip .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 	.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 </style>
