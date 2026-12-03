@@ -79,11 +79,13 @@ export function watchFocusRevalidation(opts: {
 	};
 }
 
-/** Interval polling that only runs while the tab is visible. Returns the cleanup. */
+/** Interval polling that pauses while the tab is hidden, unless `whileHidden` says otherwise. Returns the cleanup. */
 export function startVisiblePolling(opts: {
 	refresh: () => void;
 	doc: VisibleDocument;
 	intervalMs?: number;
+	/** Checked each time the tab's visibility changes. */
+	whileHidden?: () => boolean;
 }): () => void {
 	let timer: ReturnType<typeof setInterval> | null = null;
 	const stop = () => {
@@ -91,7 +93,7 @@ export function startVisiblePolling(opts: {
 		timer = null;
 	};
 	const sync = () => {
-		if (opts.doc.visibilityState !== 'visible') return stop();
+		if (opts.doc.visibilityState !== 'visible' && !opts.whileHidden?.()) return stop();
 		timer ??= setInterval(opts.refresh, opts.intervalMs ?? POLL_INTERVAL_MS);
 	};
 	opts.doc.addEventListener('visibilitychange', sync);
