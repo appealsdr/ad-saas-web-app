@@ -50,6 +50,29 @@ d('accounts list', () => {
 		expect((await listAccounts(q({ q: "%' OR 1=1 --" }))).rows).toHaveLength(0);
 		expect((await listAccounts(q({ q: '%' }))).total).toBe(0); // wildcard is literal
 	});
+	it('shows and filters the saved SP-API connection per account', async () => {
+		const tag = `Spapi ${uniq()}`;
+		const mixed = await makeAccount({ name: `${tag} mixed` });
+		const failed = await makeAccount({ name: `${tag} failed` });
+		const empty = await makeAccount({ name: `${tag} empty` });
+		const ok = await makeStore(mixed.id);
+		const idle = await makeStore(mixed.id);
+		const bad = await makeStore(failed.id);
+		await sql`UPDATE stores SET spapi_status = 'connected', spapi_last_error = 'old warning' WHERE id = ${ok}`;
+		await sql`UPDATE stores SET spapi_status = 'disconnected', spapi_last_error = NULL WHERE id = ${idle}`;
+		await sql`UPDATE stores SET spapi_status = 'error', spapi_last_error = NULL WHERE id = ${bad}`;
+		const list = async (spapi: string) => (await listAccounts(q({ q: tag, spapi }))).rows;
+		const ids = async (spapi: string) => (await list(spapi)).map((r) => r.id).sort();
+		const row = async (id: string) => (await list('')).find((r) => r.id === id)!;
+		expect(await row(mixed.id)).toMatchObject({ store_count: 2, spapi_connected_count: 1, spapi_error_count: 0 });
+		expect(await row(failed.id)).toMatchObject({ store_count: 1, spapi_connected_count: 0, spapi_error_count: 1 });
+		expect(await row(empty.id)).toMatchObject({ store_count: 0, spapi_connected_count: 0, spapi_error_count: 0 });
+		expect(await ids('connected')).toEqual([mixed.id]);
+		expect(await ids('not_connected')).toEqual([failed.id, empty.id].sort());
+		expect(await ids('error')).toEqual([failed.id]);
+		expect((await listAccounts(q({ q: tag, spapi: 'connected' }))).total).toBe(1);
+		expect(q({ spapi: "x' OR 1=1" }).spapi).toBe('');
+	});
 	it('paginates deterministically with a hard cap of 100', async () => {
 		for (let i = 0; i < 6; i++) await makeAccount({ name: `Page ${i}` });
 		const p1 = await listAccounts(q({ pageSize: '2', page: '1', sort: 'name', dir: 'asc' }));

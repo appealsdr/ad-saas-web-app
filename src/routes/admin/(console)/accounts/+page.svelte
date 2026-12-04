@@ -28,6 +28,13 @@
 				<option value="incomplete" selected={data.query.onboarding === 'incomplete'}>Incomplete</option>
 			</select>
 		</label>
+		<label>SP-API
+			<select name="spapi">
+				{#each [['', 'Any'], ['connected', 'Connected'], ['not_connected', 'Not connected'], ['error', 'Has error']] as [v, l]}
+					<option value={v} selected={data.query.spapi === v}>{l}</option>
+				{/each}
+			</select>
+		</label>
 		<label>Sort
 			<select name="sort">
 				{#each [['created', 'Created'], ['name', 'Name'], ['users', 'Users'], ['stores', 'Stores'], ['activity', 'Last activity']] as [v, l]}
@@ -60,7 +67,7 @@
 				<thead>
 					<tr>
 						<th scope="col">Name</th><th scope="col">Local ID</th><th scope="col">Owner / contact</th>
-						<th scope="col">Users</th><th scope="col">Stores</th><th scope="col">Onboarding</th>
+						<th scope="col">Users</th><th scope="col">Stores</th><th scope="col">SP-API (saved)</th><th scope="col">Onboarding</th>
 						<th scope="col">Salesforce account</th><th scope="col">Last activity</th><th scope="col">Created</th><th scope="col"><span class="adm-sr">Actions</span></th>
 					</tr>
 				</thead>
@@ -76,6 +83,14 @@
 							</td>
 							<td>{a.user_count}</td>
 							<td>{a.store_count}</td>
+							<td class="spapi">
+								{#if a.store_count === 0}<span class="adm-muted">No stores</span>
+								{:else}
+									{#if a.spapi_connected_count > 0}<span class="pill on">Connected {a.spapi_connected_count} of {a.store_count}</span>
+									{:else}<span class="pill off">Not connected</span>{/if}
+									{#if a.spapi_error_count > 0}<span class="pill err">{a.spapi_error_count} in error</span>{/if}
+								{/if}
+							</td>
 							<td>{a.onboarding_completed ? 'Complete' : 'Incomplete'}</td>
 							<td class="adm-mono">{a.sfdc_account_id ?? '—'}</td>
 							<td>{#if a.last_activity_at}<span title={$fmtT(a.last_activity_at, { seconds: true })}>{rel(a.last_activity_at)}</span>{:else}<span class="adm-muted">No activity</span>{/if}</td>
@@ -95,3 +110,10 @@
 		</nav>
 	{/if}
 </div>
+
+<style>
+	.spapi .pill { display: inline-block; margin: 1px 4px 1px 0; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+	.on { background: #DCFCE7; color: #15803d; }
+	.off { background: #F1F5F9; color: #475569; }
+	.err { background: #FEE2E2; color: #b91c1c; }
+</style>
