@@ -9,6 +9,7 @@
  *   owner              the earliest user with users.role='owner' on the account;
  *                      else the account's own contact email; else null (unknown)
  *   sfdc link          accounts.sfdc_account_id present → 'linked' (existence only, not health)
+ *   sp-api             saved stores.spapi_status, same rules as the Stores tab (not a live Amazon check)
  */
 import { sql } from '../db';
 import { likeContains, parsePage, parsePageSize } from './pagination';
@@ -23,6 +24,10 @@ export interface AccountListRow {
 	owner_name: string | null;
 	user_count: number;
 	store_count: number;
+	/** Stores with saved status 'connected'. */
+	spapi_connected_count: number;
+	/** Stores not connected that have status 'error' or a last error. */
+	spapi_error_count: number;
 	onboarding_completed: boolean;
 	sfdc_account_id: string | null;
 	created_at: Date;
@@ -33,6 +38,8 @@ export interface AccountListRow {
 export interface AccountListQuery {
 	q?: string;
 	onboarding?: 'complete' | 'incomplete' | '';
+	/** connected = at least one connected store; not_connected = none (or no stores); error = at least one store in error. */
+	spapi?: 'connected' | 'not_connected' | 'error' | '';
 	sort?: AccountSort;
 	dir?: 'asc' | 'desc';
 	page?: number;
@@ -42,9 +49,11 @@ export interface AccountListQuery {
 export function parseAccountListQuery(params: URLSearchParams): Required<AccountListQuery> {
 	const sort = (['created', 'name', 'users', 'stores', 'activity'] as const).find((s) => s === params.get('sort')) ?? 'created';
 	const onboarding = params.get('onboarding') === 'complete' ? 'complete' : params.get('onboarding') === 'incomplete' ? 'incomplete' : '';
+	const spapi = (['connected', 'not_connected', 'error'] as const).find((s) => s === params.get('spapi')) ?? '';
 	return {
 		q: (params.get('q') ?? '').trim().slice(0, 200),
 		onboarding,
+		spapi,
 		sort,
 		dir: params.get('dir') === 'asc' ? 'asc' : 'desc',
 		page: parsePage(params.get('page')),
@@ -61,8 +70,21 @@ export async function listAccounts(query: Required<AccountListQuery>) {
 	const idPrefix = !exactId && UUID_PREFIX.test(q) ? q.toLowerCase() + '%' : null;
 	const onb = query.onboarding === 'complete' ? true : query.onboarding === 'incomplete' ? false : null;
 
+	const storeConnected = sql`s.spapi_status = 'connected'`;
+	const storeInError = sql`s.spapi_status <> 'connected' AND (s.spapi_status = 'error' OR COALESCE(s.spapi_last_error, '') <> '')`;
+	const anyStore = (cond: typeof storeConnected) => sql`EXISTS (SELECT 1 FROM stores s WHERE s.account_id = a.id AND ${cond})`;
+	const spapi =
+		query.spapi === 'connected'
+			? sql`AND ${anyStore(storeConnected)}`
+			: query.spapi === 'not_connected'
+				? sql`AND NOT ${anyStore(storeConnected)}`
+				: query.spapi === 'error'
+					? sql`AND ${anyStore(storeInError)}`
+					: sql``;
+
 	const where = sql`
 		WHERE (${onb}::boolean IS NULL OR a.onboarding_completed = ${onb})
+		${spapi}
 		AND (${q === ''} OR a.name ILIKE ${like}
 		     OR a.email ILIKE ${like}
 		     OR a.sfdc_account_id ILIKE ${like}
@@ -89,6 +111,8 @@ export async function listAccounts(query: Required<AccountListQuery>) {
 		       o.email AS owner_email, o.display_name AS owner_name,
 		       (SELECT count(*) FROM users u WHERE u.account_id = a.id)::int AS user_count,
 		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id)::int AS store_count,
+		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id AND ${storeConnected})::int AS spapi_connected_count,
+		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id AND ${storeInError})::int AS spapi_error_count,
 		       a.onboarding_completed, a.sfdc_account_id, a.created_at, la.last_activity_at
 		FROM accounts a
 		LEFT JOIN (
