@@ -92,11 +92,13 @@ export { VUID_FIELD, isVuidBlank, withVuidBackfill } from './vuid';
 export { createServiceContractWithLines, buildRecurringLines, recurringMonthDescription, addMonthsClamped } from './contracts';
 export type { ServiceContractInput, ServiceContractResult } from './contracts';
 
-export { createServiceCase, listCasesForContract, getCaseCustomRecordTypeId } from './service-cases';
-export type { ServiceCaseInput, ServiceCaseResult } from './service-cases';
+export { createServiceCase, createApiCase, listCasesForContract, getCaseCustomRecordTypeId } from './service-cases';
+export type { ServiceCaseInput, ServiceCaseResult, ApiCaseInput } from './service-cases';
 
 export { fetchCaseOnboarding, saveCaseOnboarding, listOnboardingStatusForCases } from './case-onboarding';
 export type { CaseOnboarding, OnboardingField, OnboardingFieldType } from './case-onboarding';
+export { fetchCaseVersion } from './case-version';
+export type { CaseVersionResult } from './case-version';
 export { getCaseSteps } from './case-steps';
 export type { CaseSteps } from './case-steps';
 
@@ -124,6 +126,24 @@ export type {
 	AttachInput,
 	AttachResult
 } from './required-files';
+
+export {
+	listAppMessages,
+	createAppMessage,
+	markAppMessageRead,
+	messageBelongsToContext,
+	listRecentAppMessagesForContexts,
+	isValidSalesforceId,
+	validateAppMessageContext,
+	contextLookupField
+} from './app-messages';
+export type { AppMessageRequestContext, CreateAppMessageArgs } from './app-messages';
+export type {
+	AppMessage,
+	AppMessageContext,
+	AppMessageContextType,
+	AppMessageWithContext
+} from '$lib/types/app-message';
 
 export {
 	listCasesForStore,

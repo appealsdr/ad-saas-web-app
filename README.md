@@ -70,7 +70,7 @@ Also under **Settings → Code security**: enable secret scanning, push protecti
 ```bash
 git checkout -b feature/<short-name>
 # make changes
-npm run check && npm run lint && npm test
+npm run test:local
 git commit -am "Describe the change"
 git push -u origin feature/<short-name>
 # open a Pull Request into main
@@ -87,5 +87,7 @@ git push -u origin feature/<short-name>
 | `npm run preview` | Preview the production build |
 | `npm run check` | Svelte and TypeScript checks |
 | `npm run lint` | Prettier and ESLint |
-| `npm test` | Vitest unit tests |
+| `npm test` | Vitest unit tests (database tests need `TEST_PG_URL`) |
+| `npm run test:smoke` | Local smoke test of the built app, no credentials needed |
+| `npm run test:local` | Type check, all tests and smoke test (see `docs/test-plan.md`) |
 | `npm run admin:cli` | Platform admin CLI (reads `.env`) |

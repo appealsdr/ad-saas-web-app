@@ -386,7 +386,7 @@ stateDiagram-v2
 | Step | Switches | Exit criterion |
 |---|---|---|
 | 0. Amazon roles approved; sellers re-authorize | — | `ACCOUNT_STATUS_CHANGED` and listing types subscribable |
-| 1. Apply migration 039, deploy | all off | nothing changes |
+| 1. Apply migration 049, deploy | all off | nothing changes |
 | 2. Dry run on 3–5 pilot stores | `ENABLED`, `ALLOWLIST` | a week of findings reviewed by the team; violation tiers calibrated |
 | 3. SPN on for the pilot | `SPN_*`, `DRY_RUN=false` (no sync / cases yet) | notifications arrive, subscriptions active, DLQ empty |
 | 4. Salesforce status sync | `SYNC_SALESFORCE` + SF fields/object/Flows created | Store__c fields filled, Lost alert tested by revoking a test seller |
@@ -426,7 +426,7 @@ Verified 2026-11-20 against `developer-docs.amazon/sp-api` (the old `developer-d
 
 | File | What |
 |---|---|
-| `db/migrations/039_amazon_monitor.sql` | 9 additive tables: health, events, subscriptions, inbox, report requests, snapshots, findings, job locks, job runs |
+| `db/migrations/049_amazon_monitor.sql` | 9 additive tables: health, events, subscriptions, inbox, report requests, snapshots, findings, job locks, job runs |
 | `src/lib/server/amazon_monitor/config.ts` | env parsing, safe defaults, validation, switch helpers |
 | `…/catalog.ts` | case types × coverage × sources × evidence (§5.5), Amazon targets |
 | `…/spn-types.ts` | SPN type registry (destination, payload version, role), envelope parser |

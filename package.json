@@ -11,6 +11,8 @@
     "lint": "prettier --check . && eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "test:smoke": "node tests/smoke/run.mjs",
+    "test:local": "node tests/smoke/gate.mjs",
     "admin:cli": "node --env-file=.env scripts/admin-cli.mjs"
   },
   "devDependencies": {

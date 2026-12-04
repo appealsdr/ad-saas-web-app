@@ -108,11 +108,11 @@
 			{#if s.cases.length === 0}<div class="adm-empty">{r.sfdcId ? 'No cases for this store.' : 'This store is not linked to Salesforce, so cases cannot be loaded.'}</div>{:else}
 				<div class="adm-table-wrap"><table class="adm-table">
 					<caption class="adm-sr">Cases</caption>
-					<thead><tr><th scope="col">Case</th><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Opened</th><th scope="col">Updated</th></tr></thead>
+					<thead><tr><th scope="col">Case</th><th scope="col">Service</th><th scope="col">Order ID</th><th scope="col">ASIN</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Opened</th><th scope="col">Updated</th></tr></thead>
 					<tbody>
 						{#each s.cases as k (k.id)}
 							{@const ch = caseChip(k.status)}
-							<tr><td><a class="adm-mono" href="/admin/accounts/{accountId}/cases/{k.id}">{k.number}</a></td><td>{k.service}</td><td><span class="chip" style="background:{ch[0]};color:{ch[1]}">{k.status}</span></td><td>{k.priority ?? '—'}</td><td>{fmtD(k.opened)}</td><td>{fmtD(k.modified)}</td></tr>
+							<tr><td><a class="adm-mono" href="/admin/accounts/{accountId}/cases/{k.id}">{k.number}</a></td><td>{k.service}</td><td class="adm-mono">{k.orderId ?? '—'}</td><td class="adm-mono">{k.asin ?? '—'}</td><td><span class="chip" style="background:{ch[0]};color:{ch[1]}">{k.status}</span></td><td>{k.priority ?? '—'}</td><td>{fmtD(k.opened)}</td><td>{fmtD(k.modified)}</td></tr>
 						{/each}
 					</tbody>
 				</table></div>
@@ -131,6 +131,30 @@
 						{/each}
 					</tbody>
 				</table></div>
+			{/if}
+		</div>
+	{/if}
+
+	{#if r.kind === 'user'}
+		<div class="adm-card">
+			<h2>Login history</h2>
+			{#if !data.canViewLoginHistory}
+				<div class="adm-empty">Your role cannot view login history.</div>
+			{:else if data.loginHistory.length === 0}
+				<div class="adm-empty">No recorded logins for this user.</div>
+			{:else}
+				<p class="adm-muted" style="margin-top:0">Most recent: {$fmtT(data.loginHistory[0].at)}</p>
+				<div class="adm-table-wrap">
+					<table class="adm-table">
+						<caption class="adm-sr">Login history</caption>
+						<thead><tr><th scope="col">When</th><th scope="col">IP address</th></tr></thead>
+						<tbody>
+							{#each data.loginHistory as ev}
+								<tr><td>{$fmtT(ev.at)}</td><td class="adm-mono">{ev.ip ?? '—'}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			{/if}
 		</div>
 	{/if}

@@ -10,16 +10,13 @@
  *     next run's upsert UPDATES that same case — it can never create a twin.
  */
 import { sfdcQuery, sobjectCreate, sobjectUpdate, sobjectUpsert, SalesforceApiError } from '../salesforce/client';
+import { soqlList, soqlString } from '../salesforce/soql';
 import { logError } from '../error_log';
 import { redactString } from '../admin/redact';
 import { SF_CASE_FIELDS, SF_CONNECTION_EVENT, SF_STORE_FIELDS } from './sf-schema';
 import { SF_EVENT_LABEL, SF_SPAPI_STATUS_LABEL, SF_SPN_STATUS_LABEL, type ConnectionEventName, type SpapiHealth, type SpnHealth } from './connection-health';
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
-
-function soql(v: string): string {
-	return v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-}
 
 async function fail(operation: string, e: unknown, context: Record<string, unknown>): Promise<{ ok: false; error: string }> {
 	const error = e instanceof Error ? e.message : String(e);
@@ -106,7 +103,7 @@ export async function upsertConnectionEvent(ev: {
 export async function findOpenCase(sfdcStoreId: string, issueLabel: string): Promise<Result<{ id: string | null }>> {
 	try {
 		const r = await sfdcQuery<{ Id: string }>(
-			`SELECT Id FROM Case WHERE ${SF_CASE_FIELDS.store} = '${soql(sfdcStoreId)}' AND IsClosed = false AND (${SF_CASE_FIELDS.issueType} = '${soql(issueLabel)}' OR Subject LIKE '${soql(issueLabel)}%') ORDER BY CreatedDate DESC LIMIT 1`
+			`SELECT Id FROM Case WHERE ${SF_CASE_FIELDS.store} = ${soqlString(sfdcStoreId)} AND IsClosed = false AND (${SF_CASE_FIELDS.issueType} = ${soqlString(issueLabel)} OR Subject LIKE ${soqlString(`${issueLabel}%`)}) ORDER BY CreatedDate DESC LIMIT 1`
 		);
 		return { ok: true, id: r.records[0]?.Id ?? null };
 	} catch (e) {
@@ -119,7 +116,7 @@ export async function upsertCase(findingId: string, payload: Record<string, unkn
 		const res = await sobjectUpsert('Case', SF_CASE_FIELDS.findingId, findingId, payload);
 		if (res?.id) return { ok: true, id: res.id };
 		// 204 = an existing case with this finding id was updated; look its id up.
-		const r = await sfdcQuery<{ Id: string }>(`SELECT Id FROM Case WHERE ${SF_CASE_FIELDS.findingId} = '${soql(findingId)}' LIMIT 1`);
+		const r = await sfdcQuery<{ Id: string }>(`SELECT Id FROM Case WHERE ${SF_CASE_FIELDS.findingId} = ${soqlString(findingId)} LIMIT 1`);
 		const id = r.records[0]?.Id;
 		return id ? { ok: true, id } : { ok: false, error: 'Case upsert returned no id and lookup found none.' };
 	} catch (e) {
@@ -140,7 +137,7 @@ export async function addCaseComment(caseId: string, body: string): Promise<Resu
 export async function closedCaseIds(caseIds: string[]): Promise<Result<{ closed: Set<string> }>> {
 	if (caseIds.length === 0) return { ok: true, closed: new Set() };
 	try {
-		const list = caseIds.map((id) => `'${soql(id)}'`).join(',');
+		const list = soqlList(caseIds);
 		const r = await sfdcQuery<{ Id: string; IsClosed: boolean }>(`SELECT Id, IsClosed FROM Case WHERE Id IN (${list})`);
 		return { ok: true, closed: new Set(r.records.filter((c) => c.IsClosed).map((c) => c.Id)) };
 	} catch (e) {

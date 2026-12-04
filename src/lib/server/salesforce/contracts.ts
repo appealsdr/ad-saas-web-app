@@ -11,6 +11,7 @@
  *   EndDate                         — StartDate + Term months
  *   Term                            — 3
  *   Pricebook2Id                    — SERVICE pricebook
+ *   Contract_Type__c                — 'Subscription' or 'Payment' (set right after the insert)
  *
  * ContractLineItem (per purchased item):
  *   ServiceContractId               — parent
@@ -29,6 +30,7 @@ import { logError } from '../error_log';
 import { VUID_FIELD } from './vuid';
 import { createServiceCase } from './service-cases';
 import { createPayment } from './payments';
+import { isSalesforceId, soqlList, soqlString } from './soql';
 
 // ── SF API names — tweak if your org uses different ones ──
 /** ContractLineItem.Deposit__c — deposit for the whole line (pricebook default, overridable in Salesforce). */
@@ -37,11 +39,11 @@ const LINE_DEPOSIT_FIELD = 'Deposit__c';
 /** Deposit__c per ContractLineItem Id as currently stored in Salesforce (blank / unreadable → absent). */
 async function readLineDeposits(lineItemIds: string[]): Promise<Map<string, number>> {
 	const out = new Map<string, number>();
-	const ids = lineItemIds.filter((id) => /^[a-zA-Z0-9]{15,18}$/.test(id));
+	const ids = lineItemIds.filter(isSalesforceId);
 	if (!ids.length) return out;
 	try {
 		const res = await sfdcQuery<Record<string, unknown> & { Id: string }>(
-			`SELECT Id, ${LINE_DEPOSIT_FIELD} FROM ContractLineItem WHERE Id IN (${ids.map((i) => `'${i}'`).join(',')})`,
+			`SELECT Id, ${LINE_DEPOSIT_FIELD} FROM ContractLineItem WHERE Id IN (${soqlList(ids)})`,
 			{ paginate: true }
 		);
 		for (const r of res.records) {
@@ -58,6 +60,11 @@ const SERVICE_CONTRACT_FIELDS = {
 	contact: 'ContactId',            // standard lookup to Contact
 	store: 'Store__c'                // custom lookup
 };
+
+/** ServiceContract.Contract_Type__c: 'Subscription' for a subscription plan, 'Payment' for services (one-off or recurring). */
+export const CONTRACT_TYPE_FIELD = 'Contract_Type__c';
+export const contractTypeFor = (kind: string | null): 'Subscription' | 'Payment' =>
+	kind === 'subscription' ? 'Subscription' : 'Payment';
 
 export interface ServiceContractInput {
 	name: string;                    // Salesforce Name field for the ServiceContract
@@ -340,7 +347,7 @@ export async function populateContract(
 	let existingPays: SfPaymentRow[] = [];
 	try {
 		existingPays = (await sfdcQuery<SfPaymentRow>(
-			`SELECT Id, Contract_Line_Item__c, Payment_Type__c, Status__c, Stripe_Payment_Intent_Id__c, Order_Ref__c FROM Payment__c WHERE Service_Contract__c = '${sfdcServiceContractId}'`,
+			`SELECT Id, Contract_Line_Item__c, Payment_Type__c, Status__c, Stripe_Payment_Intent_Id__c, Order_Ref__c FROM Payment__c WHERE Service_Contract__c = ${soqlString(sfdcServiceContractId)}`,
 			{ paginate: true }
 		)).records;
 	} catch {
@@ -559,6 +566,22 @@ export async function createServiceContractWithLines(
 			context: { payload: contractPayload, stripePaymentIntentId: input.stripe.paymentIntentId }
 		});
 		return { ok: false, error: errorMessage, errorCode };
+	}
+
+	// Contract type is written AFTER the insert: the org's before-save flow (Service_Contract_Set_Contract_Type)
+	// derives it from the price book on create and would overwrite a value sent with the insert. Never fails the purchase.
+	try {
+		await sobjectUpdate('ServiceContract', sfdcServiceContractId, { [CONTRACT_TYPE_FIELD]: contractTypeFor(input.kind) });
+	} catch (e) {
+		await logError({
+			source: 'salesforce.contracts',
+			operation: 'set_contract_type',
+			userId: context.userId,
+			accountId: context.accountId,
+			sfdcObject: 'ServiceContract',
+			errorMessage: e instanceof Error ? e.message : String(e),
+			context: { sfdcServiceContractId, kind: input.kind }
+		});
 	}
 
 	// ── 2-5. Line items, cases, the paid payment and the balance payments ──

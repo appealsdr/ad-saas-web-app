@@ -1,8 +1,19 @@
 /**
  * POST /api/stripe/webhook
  *
- * Handles Stripe events that originate entirely on Stripe's side (Billing
- * Portal cancellation, automatic subscription renewal charges):
+ * Handles Stripe events that must be processed without the customer's browser
+ * (purchases, Billing Portal cancellation, automatic subscription renewal charges):
+ *
+ *  - payment_intent.succeeded / checkout.session.completed /
+ *    checkout.session.async_payment_succeeded — a checkout purchase was paid. Creates
+ *    the local contract and its Salesforce records if /checkout/success has not
+ *    (the customer may never get there). Idempotent with that page — see
+ *    $lib/server/checkout/fulfillment. If nothing could be stored the delivery
+ *    fails, so Stripe sends the event again.
+ *
+ *  - custom subscriptions (a Salesforce contract typed Subscription, see $lib/server/custom_billing):
+ *    checkout.session.completed activates it and sets its first Payment__c to Paid; each renewal invoice
+ *    settles the next unpaid Payment__c.
  *
  *  - customer.subscription.updated — the customer cancels from Stripe's hosted
  *    Billing Portal (see /api/checkout/billing-portal) but keeps access until the
@@ -12,6 +23,9 @@
  *  - payment_intent.succeeded — a customer paid a deposit balance through the Pay button; the existing
  *    Payment__c is marked Paid with the Stripe details (never a new record; repeated events are no-ops).
  *
+ *  - payment_intent.payment_failed — a balance or checkout payment did not go through (a bank payment can fail
+ *    days later). Recorded in the error log; a balance stays 'Request Payment', so it can be paid again.
+ *
  *  - customer.subscription.deleted — the period ended (or immediate cancel). The
  *    contract is marked cancelled in the app and in Salesforce and the account no
  *    longer has an active subscription.
@@ -19,13 +33,14 @@
  *  - invoice.payment_succeeded — Stripe auto-charges the customer every
  *    renewal term. The very first invoice for a subscription (billing_reason
  *    'subscription_create') is skipped here because that payment is already
- *    recorded when /checkout/success persists the initial contract; only
+ *    recorded when the initial contract is persisted; only
  *    later renewal invoices (billing_reason 'subscription_cycle') create a
  *    new Payment__c in Salesforce, linked to the existing ServiceContract.
  *
  * Configure in the Stripe dashboard: endpoint URL = <origin>/api/stripe/webhook,
- * events = customer.subscription.updated, customer.subscription.deleted,
- * invoice.payment_succeeded. Copy the
+ * events = checkout.session.completed, checkout.session.async_payment_succeeded,
+ * payment_intent.succeeded, payment_intent.payment_failed, customer.subscription.updated,
+ * customer.subscription.deleted, invoice.payment_succeeded. Copy the
  * signing secret into STRIPE_WEBHOOK_SECRET.
  */
 import { error, text } from '@sveltejs/kit';
@@ -33,7 +48,12 @@ import type { RequestHandler } from './$types';
 import { getStripe } from '$lib/server/stripe';
 import { createPayment } from '$lib/server/salesforce';
 import { handleSubscriptionEnded, handleSubscriptionUpdated } from '$lib/server/subscription_lifecycle';
-import { applyBalancePaid } from '$lib/server/payments/balance';
+import { applyBalancePaid, ensurePaymentStored } from '$lib/server/payments/balance';
+import { applyCustomRenewal, persistCustomSubscription } from '$lib/server/custom_billing';
+import { readInvoiceRefs, syncCheckoutRefs, syncContractRefs, syncPaymentRefs } from '$lib/server/payments/stripe_refs';
+import { sfdcQuery } from '$lib/server/salesforce/client';
+import { soqlList, soqlString } from '$lib/server/salesforce/soql';
+import { fulfillPaymentIntent, persistSubscriptionContract, type FulfillmentResult } from '$lib/server/checkout/fulfillment';
 import { sql } from '$lib/server/db';
 import { logError, describeError } from '$lib/server/error_log';
 import { env } from '$env/dynamic/private';
@@ -73,6 +93,18 @@ export const POST: RequestHandler = async ({ request }) => {
 	const isNewEvent = await claimWebhookEvent(event.id, event.type);
 	if (!isNewEvent) return text('ok');
 
+	try {
+		await handleEvent(event);
+	} catch (e) {
+		// Release the claim: otherwise Stripe's retry is treated as a duplicate and the work is lost.
+		await sql`DELETE FROM stripe_webhook_events WHERE stripe_event_id = ${event.id}`.catch(() => {});
+		throw e;
+	}
+
+	return text('ok');
+};
+
+async function handleEvent(event: import('stripe').Stripe.Event): Promise<void> {
 	if (event.type === 'customer.subscription.deleted') {
 		const subscription = event.data.object as import('stripe').Stripe.Subscription;
 		await handleSubscriptionEnded(subscription.id);
@@ -82,18 +114,61 @@ export const POST: RequestHandler = async ({ request }) => {
 		await handleSubscriptionUpdated(event.data.object as import('stripe').Stripe.Subscription);
 	}
 
-	// A deposit balance was paid: update the EXISTING Payment__c (idempotent with the return page).
 	if (event.type === 'payment_intent.succeeded') {
-		await applyBalancePaid(event.data.object as import('stripe').Stripe.PaymentIntent);
+		const pi = event.data.object as import('stripe').Stripe.PaymentIntent;
+		// A deposit balance was paid: update the EXISTING Payment__c (idempotent with the return page), then make
+		// sure the payment and its contract are stored in the app. Both ignore every other PaymentIntent.
+		await applyBalancePaid(pi);
+		await ensurePaymentStored(pi);
+		// A checkout purchase was paid (ignores balance and subscription-invoice PaymentIntents).
+		requireStored(await fulfillPaymentIntent(pi));
+	}
+
+	if (event.type === 'payment_intent.payment_failed') {
+		await logPaymentFailure(event.data.object as import('stripe').Stripe.PaymentIntent);
+	}
+
+	if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+		const session = event.data.object as import('stripe').Stripe.Checkout.Session;
+		const paidAt = new Date(event.created * 1000);
+		requireStored(await persistSubscriptionContract(session, { paidAt }));
+		// A Salesforce-agreed monthly subscription (ignores every other session).
+		requireStored(await persistCustomSubscription(session, { paidAt }));
+		// Stripe's identifiers on the Salesforce contract and its first payment (subscriptions only).
+		await syncCheckoutRefs(session);
 	}
 
 	if (event.type === 'invoice.payment_succeeded') {
 		const invoice = event.data.object as import('stripe').Stripe.Invoice;
 		await handleInvoicePaymentSucceeded(invoice, event.id);
 	}
+}
 
-	return text('ok');
-};
+/** Payments the app itself started; subscription invoices carry no `kind` and are Stripe's to retry. */
+async function logPaymentFailure(pi: import('stripe').Stripe.PaymentIntent): Promise<void> {
+	const kind = pi.metadata?.kind;
+	if (!kind) return;
+	const balance = kind === 'balance';
+	// Only balance payments carry the app's own account id (checkout carries the Salesforce one).
+	const accountId = pi.metadata.account_id;
+	await logError({
+		source: balance ? 'payments.balance' : 'stripe.payment_intent',
+		operation: 'payment_failed',
+		severity: 'warn',
+		accountId: balance && /^[0-9a-f-]{36}$/i.test(accountId ?? '') ? accountId : null,
+		errorCode: pi.last_payment_error?.code,
+		errorMessage: pi.last_payment_error?.message ?? 'The payment did not go through.',
+		context: {
+			paymentIntentId: pi.id, kind, paymentId: pi.metadata.payment_id,
+			paymentMethodType: pi.last_payment_error?.payment_method?.type
+		}
+	});
+}
+
+/** Fail the delivery when a purchase could not be stored but may be on a retry. */
+function requireStored(result: FulfillmentResult | null): void {
+	if (result?.retry) throw error(500, 'Purchase not stored yet.');
+}
 
 /** Returns true the first time this event id is seen, false on a redelivery. */
 async function claimWebhookEvent(eventId: string, eventType: string): Promise<boolean> {
@@ -111,10 +186,13 @@ async function handleInvoicePaymentSucceeded(
 	stripeEventId: string
 ): Promise<void> {
 	// The first invoice on a new subscription is already recorded as a
-	// Payment__c when /checkout/success persists the initial contract
+	// Payment__c when the initial contract is persisted
 	// (see createServiceContractWithLines -> createPayment). Only later
 	// renewal charges need a webhook-driven Payment__c.
 	if (invoice.billing_reason !== 'subscription_cycle') return;
+
+	// A custom subscription settles the contract's existing monthly payments instead of always adding one.
+	if (await applyCustomRenewal(invoice, stripeEventId)) return;
 
 	// Stripe's newer Invoice shape nests the subscription under
 	// parent.subscription_details rather than a top-level `subscription` field.
@@ -149,44 +227,53 @@ async function handleInvoicePaymentSucceeded(
 		return;
 	}
 
-	// The PaymentIntent lives under the invoice's `payments` list now rather
-	// than a top-level `payment_intent` field. Only populated when the
-	// `payments` data is included on the event payload — configure the
-	// webhook endpoint in Stripe to include it, or this falls back to the
-	// invoice id below.
-	const invoicePayment = invoice.payments?.data?.[0]?.payment;
-	const paymentIntentRef = invoicePayment?.type === 'payment_intent' ? invoicePayment.payment_intent : null;
-	const paymentIntentId = typeof paymentIntentRef === 'string' ? paymentIntentRef : (paymentIntentRef?.id ?? null);
+	const refs = await readInvoiceRefs(invoice, {
+		subscriptionId,
+		customerId: typeof invoice.customer === 'string' ? invoice.customer : (invoice.customer?.id ?? null)
+	});
+	// Payment__c requires *some* Stripe reference: a $0 invoice (e.g. fully covered by a coupon) has no PaymentIntent.
+	const reference = refs.paymentIntentId ?? invoice.id!;
+	const sfContractId = contract.sfdc_service_contract_id;
 
-	const result = await createPayment(
-		{
-			amount: invoice.amount_paid / 100,
-			currency: (invoice.currency || 'usd').toUpperCase(),
-			description: 'Subscription renewal',
-			paymentType: 'Subscription Renewal',
-			status: 'Paid',
-			paidAt: invoice.status_transitions?.paid_at
-				? new Date(invoice.status_transitions.paid_at * 1000)
-				: new Date(),
-			stripe: {
-				// Fall back to the invoice id — Payment__c requires *some* Stripe
-				// reference, and a $0 invoice (e.g. fully covered by a coupon)
-				// won't always carry a payment_intent.
-				paymentIntentId: paymentIntentId ?? invoice.id,
-				eventId: stripeEventId
-			},
-			sfdcServiceContractId: contract.sfdc_service_contract_id
-		},
-		{ accountId: contract.account_id }
+	// A retried delivery must not add the same charge twice (earlier versions stored the invoice id).
+	const existing = await sfdcQuery<{ Id: string }>(
+		`SELECT Id FROM Payment__c WHERE Service_Contract__c = ${soqlString(sfContractId)} AND Stripe_Payment_Intent_Id__c IN (${soqlList([reference, invoice.id!])}) LIMIT 1`
 	);
-
-	if (!result.ok) {
-		await logError({
-			source: 'stripe.webhook',
-			operation: 'invoice_payment_succeeded',
-			accountId: contract.account_id,
-			errorMessage: `Failed to create renewal Payment__c: ${result.error}`,
-			context: { subscriptionId, invoiceId: invoice.id, stripeEventId }
-		});
+	let sfPaymentId = existing.records[0]?.Id;
+	if (!sfPaymentId) {
+		// The org's payment flow expects a Case: reuse the one on an earlier payment of this contract, if any.
+		const earlier = await sfdcQuery<{ Case__c: string | null }>(
+			`SELECT Case__c FROM Payment__c WHERE Service_Contract__c = ${soqlString(sfContractId)} AND Case__c != null ORDER BY CreatedDate DESC LIMIT 1`
+		);
+		const result = await createPayment(
+			{
+				amount: invoice.amount_paid / 100,
+				currency: (invoice.currency || 'usd').toUpperCase(),
+				description: 'Subscription renewal',
+				paymentType: 'Subscription Renewal',
+				status: 'Paid',
+				paidAt: invoice.status_transitions?.paid_at
+					? new Date(invoice.status_transitions.paid_at * 1000)
+					: new Date(),
+				stripe: { paymentIntentId: reference, eventId: stripeEventId },
+				sfdcServiceContractId: sfContractId,
+				sfdcCaseId: earlier.records[0]?.Case__c ?? null
+			},
+			{ accountId: contract.account_id }
+		);
+		if (!result.ok) {
+			await logError({
+				source: 'stripe.webhook',
+				operation: 'invoice_payment_succeeded',
+				accountId: contract.account_id,
+				errorMessage: `Failed to create renewal Payment__c: ${result.error}`,
+				context: { subscriptionId, invoiceId: invoice.id, stripeEventId }
+			});
+			// Fail the delivery so Stripe sends it again.
+			throw error(500, 'Renewal payment not stored yet.');
+		}
+		sfPaymentId = result.id;
 	}
+	await syncContractRefs(sfContractId, refs, contract.account_id);
+	await syncPaymentRefs(sfPaymentId, refs, contract.account_id);
 }

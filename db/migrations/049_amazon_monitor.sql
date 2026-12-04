@@ -1,4 +1,4 @@
--- 039_amazon_monitor.sql (investigation-api)
+-- 049_amazon_monitor.sql (investigation-api)
 -- Amazon account monitoring on top of the existing per-store SP-API connection:
 --   * connection health for SP-API and SP-API Notifications (SPN), checked daily
 --   * SPN notification inbox (idempotent on Amazon's NotificationId)

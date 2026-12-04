@@ -1,0 +1,395 @@
+<script lang="ts">
+	/**
+	 * Account-wide Cases: view tabs (standard + saved), search, filters, and the
+	 * Table / Split layouts. `v` (saved view), `status` / `types` (unsaved filter
+	 * changes), `view` (layout) and `q` live in the URL; only the last explicit
+	 * layout choice is remembered (localStorage).
+	 *
+	 * The visible list is always derived from the latest server data. In split view
+	 * the selected case is the child route, and this layout moves it when it drops
+	 * out of the visible list.
+	 */
+	import { onMount, onDestroy } from 'svelte';
+	import { get } from 'svelte/store';
+	import { browser } from '$app/environment';
+	import { goto, invalidate } from '$app/navigation';
+	import { page, navigating } from '$app/stores';
+	import Topbar from '$components/layout/Topbar.svelte';
+	import CaseListToolbar from '$components/cases/CaseListToolbar.svelte';
+	import CaseListStatus from '$components/cases/CaseListStatus.svelte';
+	import CaseViewBuilder from '$components/cases/CaseViewBuilder.svelte';
+	import CaseTable from '$components/cases/CaseTable.svelte';
+	import CaseCompactList from '$components/cases/CaseCompactList.svelte';
+	import CaseSplitShell from '$components/cases/CaseSplitShell.svelte';
+	import {
+		caseListHref,
+		describeListChange,
+		parseViewMode,
+		readStoredView,
+		reconcileSelection,
+		resolveViewMode,
+		writeStoredView,
+		type CaseViewMode,
+		type IssueRow
+	} from '$lib/cases/case-list';
+	import {
+		allViews,
+		applyFilters,
+		countByStatusGroup,
+		countForFilters,
+		effectiveFilters,
+		findView,
+		normalizeDraft,
+		parseDraft,
+		recordTypeOptions,
+		resolveViewId,
+		toggleStatus,
+		type CaseView,
+		type CaseViewDraft,
+		type CaseViewFilters,
+		type CaseViewInput,
+		type StatusGroup
+	} from '$lib/cases/case-views';
+	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
+	import { refreshCaseData } from '$lib/cases/refresh-client';
+	import type { LayoutData } from './$types';
+
+	export let data: LayoutData;
+
+	const CASE_ROUTE = '/(app)/issues/[caseId]';
+	const IN_PLACE = { noScroll: true, keepFocus: true } as const;
+	const REPLACE = { ...IN_PLACE, replaceState: true } as const;
+	const storage = () => localStorage;
+
+	let mounted = false;
+	let narrow = false;
+	let stored: CaseViewMode | null = null;
+
+	// ── Server data. A failed refresh keeps the last list that loaded. ──
+	let lastLoaded = { issues: data.issues, storesTotal: data.storesTotal };
+	$: if (!data.storesError) lastLoaded = { issues: data.issues, storesTotal: data.storesTotal };
+	$: issues = data.storesError ? lastLoaded.issues : data.issues;
+	$: storesTotal = data.storesError ? lastLoaded.storesTotal || data.storesTotal : data.storesTotal;
+
+	// Saved views: kept from the last successful load; edits apply locally right away.
+	let customViews: CaseView[] = data.views;
+	$: if (!data.storesError) customViews = data.views;
+	$: views = allViews(customViews);
+
+	// ── URL state ──
+	$: params = $page.url.searchParams;
+	$: routeCaseId = $page.params.caseId ?? null;
+	$: activeView = findView(views, resolveViewId(views, params));
+	$: draft = normalizeDraft(activeView, parseDraft(params));
+	$: filters = effectiveFilters(activeView, draft);
+	$: urlView = parseViewMode(params.get('view'));
+	$: view = resolveViewMode({ urlView, stored, hasCaseRoute: !!routeCaseId, viewLayout: activeView.layout });
+	$: urlQuery = params.get('q') ?? '';
+	// Without `view` in the URL the choice depends on localStorage: wait for the browser.
+	$: ready = mounted || urlView !== null;
+
+	// ── Search: filters as you type, written to the URL shortly after ──
+	let query = $page.url.searchParams.get('q') ?? '';
+	let seenUrlQuery = query;
+	let committedQuery = query;
+	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/** Take over a query that arrived from outside (Back/Forward, a link). */
+	function adoptUrlQuery(next: string) {
+		if (next === seenUrlQuery) return;
+		seenUrlQuery = next;
+		if (next === committedQuery) return; // our own write; the box may already be ahead
+		clearTimeout(searchTimer);
+		query = committedQuery = next;
+	}
+	$: adoptUrlQuery(urlQuery);
+
+	function onSearch(value: string) {
+		query = value;
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(commitQuery, 200);
+	}
+	function commitQuery() {
+		// Build on a navigation in progress so typing doesn't cancel a selection.
+		const target = new URL(get(navigating)?.to?.url ?? $page.url);
+		if (target.pathname !== '/issues' && !target.pathname.startsWith('/issues/')) return;
+		if (query) target.searchParams.set('q', query);
+		else target.searchParams.delete('q');
+		committedQuery = query;
+		goto(`${target.pathname}${target.search}`, REPLACE);
+	}
+
+	// ── Derived list ──
+	$: visible = applyFilters(issues, filters, query);
+	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
+	$: statusCounts = countByStatusGroup(issues, filters, query);
+	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
+	$: pendingCaseId =
+		$navigating?.to?.route.id === CASE_ROUTE ? ($navigating.to.params?.caseId ?? null) : null;
+	$: activeCaseId = pendingCaseId ?? routeCaseId;
+	$: rememberedCaseId = view === 'split' ? activeCaseId : params.get('case');
+	$: detailLoading = !!pendingCaseId && pendingCaseId !== routeCaseId;
+	$: splitHref = (caseId: string) =>
+		caseListHref({ view: 'split', viewId: activeView.id, draft, query, caseId });
+
+	/** Navigate in place, keeping view, unsaved filters, search and remembered case unless overridden. */
+	function go(over: Partial<Parameters<typeof caseListHref>[0]> = {}) {
+		clearTimeout(searchTimer);
+		committedQuery = query;
+		goto(
+			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, ...over }),
+			IN_PLACE
+		);
+	}
+	function setView(next: CaseViewMode) {
+		// A saved view's own layout is its default; only the standard views follow the remembered choice.
+		if (activeView.layout === null) {
+			writeStoredView(storage, next);
+			stored = next;
+		}
+		go({ view: next });
+	}
+	function selectView(id: string) {
+		const target = findView(views, id);
+		const next = resolveViewMode({ urlView: null, stored, viewLayout: target.layout });
+		go({ view: next, viewId: target.id, draft: {} });
+	}
+	const withDraft = (change: CaseViewDraft) => go({ draft: normalizeDraft(activeView, { ...draft, ...change }) });
+	const onToggleStatus = (g: StatusGroup) => withDraft({ statuses: toggleStatus(activeView, filters, g) });
+	const onClearStatus = () => withDraft({ statuses: activeView.statuses });
+	const onServices = (types: string[]) => withDraft({ recordTypes: types });
+
+	// ── Saved views: create / update / delete ──
+	let builder: { editing: CaseView | null; initial: Partial<CaseViewInput> } | null = null;
+
+	function openNewView() {
+		builder = { editing: null, initial: {} };
+	}
+	function openEditView() {
+		builder = { editing: activeView, initial: {} };
+	}
+
+	/** JSON request to the views API; resolves to the response body or an error message. */
+	async function viewRequest(url: string, method: string, body?: unknown) {
+		try {
+			const res = await fetch(url, {
+				method,
+				headers: body ? { 'content-type': 'application/json' } : undefined,
+				body: body ? JSON.stringify(body) : undefined
+			});
+			const json = await res.json().catch(() => ({}));
+			if (!res.ok) return { error: String(json?.message ?? 'Could not save the view. Please try again.') };
+			return { json };
+		} catch {
+			return { error: 'Could not reach the server. Check your connection and try again.' };
+		}
+	}
+	const upsert = (saved: CaseView) =>
+		(customViews = customViews.some((v) => v.id === saved.id)
+			? customViews.map((v) => (v.id === saved.id ? saved : v))
+			: [...customViews, saved]);
+
+	async function saveBuilder(input: CaseViewInput): Promise<string | null> {
+		const editing = builder?.editing ?? null;
+		const r = editing
+			? await viewRequest(`/api/cases/views/${editing.id}`, 'PATCH', input)
+			: await viewRequest('/api/cases/views', 'POST', input);
+		if (r.error || !r.json?.view) return r.error ?? 'Could not save the view.';
+		const saved = r.json.view as CaseView;
+		upsert(saved);
+		builder = null;
+		go({ view: saved.layout ?? view, viewId: saved.id, draft: {} });
+		void invalidate(ISSUES_DEPENDENCY);
+		return null;
+	}
+	async function deleteBuilderView(): Promise<string | null> {
+		const editing = builder?.editing;
+		if (!editing) return null;
+		const r = await viewRequest(`/api/cases/views/${editing.id}`, 'DELETE');
+		if (r.error) return r.error;
+		customViews = customViews.filter((v) => v.id !== editing.id);
+		builder = null;
+		if (editing.id === activeView.id) go({ viewId: 'open', draft: {}, view: resolveViewMode({ urlView: null, stored }) });
+		void invalidate(ISSUES_DEPENDENCY);
+		return null;
+	}
+	$: toolbarProps = {
+		views,
+		activeView,
+		viewCounts,
+		filters,
+		serviceOptions,
+		statusCounts,
+		query,
+		view,
+		shownCount: visible.length,
+		totalCount: issues.length,
+		storesTotal,
+		onSearch,
+		onView: setView,
+		onSelectView: selectView,
+		onNewView: openNewView,
+		onEditView: openEditView,
+		onToggleStatus,
+		onClearStatus,
+		onServices
+	};
+
+	// ── Keep the URL explicit and consistent with the route ──
+	$: if (mounted && !$navigating) normalizeUrl(urlView, routeCaseId);
+	function normalizeUrl(explicit: CaseViewMode | null, caseId: string | null) {
+		if (explicit && !(explicit === 'table' && caseId)) return;
+		if (!explicit) stored = readStoredView(storage);
+		const next = resolveViewMode({ urlView: explicit, stored, hasCaseRoute: !!caseId, viewLayout: activeView.layout });
+		goto(
+			caseListHref({ view: next, viewId: activeView.id, draft, query, caseId: caseId ?? params.get('case') }),
+			REPLACE
+		);
+	}
+
+	// ── Selection reconciliation + announcements ──
+	let announcement = '';
+	let previousIssues: IssueRow[] | null = null;
+	let previousVisible: IssueRow[] = [];
+	let reconcileQueued = false;
+
+	function queueReconcile(..._changed: unknown[]) {
+		if (!browser || reconcileQueued) return;
+		reconcileQueued = true;
+		queueMicrotask(reconcile);
+	}
+	function reconcile() {
+		reconcileQueued = false;
+		// Wait until the URL, the search box and the route agree with each other.
+		if (!mounted || !urlView || get(navigating)?.to || query !== urlQuery) return;
+		if (view === 'table' && routeCaseId) return;
+		// Nothing has ever loaded: no basis for moving the selection.
+		if (data.storesError && issues.length === 0) return;
+
+		const refreshed = previousIssues !== null && previousIssues !== issues;
+		const stillVisible = new Set(visible.map((c) => c.Id));
+		const removed = refreshed
+			? previousVisible.filter((c) => !stillVisible.has(c.Id)).map((c) => c.CaseNumber)
+			: [];
+		let nowSelected: string | null = null;
+		let selectionCleared = false;
+
+		if (view === 'split') {
+			const next = reconcileSelection(
+				previousVisible.map((c) => c.Id),
+				visible.filter((c) => c.localStoreId).map((c) => c.Id),
+				routeCaseId
+			);
+			if (routeCaseId && next !== routeCaseId) {
+				goto(caseListHref({ view, viewId: activeView.id, draft, query, caseId: next }), REPLACE);
+				nowSelected = visible.find((c) => c.Id === next)?.CaseNumber ?? null;
+				selectionCleared = !next;
+			} else if (!routeCaseId && next && !narrow) {
+				// Narrow screens are list-first: nothing is opened until it's chosen.
+				goto(splitHref(next), REPLACE);
+			}
+		}
+
+		const message = describeListChange({ removed, nowSelected, selectionCleared });
+		if (message) announcement = message;
+		previousIssues = issues;
+		previousVisible = visible;
+	}
+	$: queueReconcile(mounted, view, urlView, narrow, issues, visible, routeCaseId, urlQuery, $navigating);
+
+	// ── Revalidation ──
+	const refreshList = () => void refreshCaseData(ISSUES_DEPENDENCY);
+	let stopPolling: (() => void) | null = null;
+	function setPolling(on: boolean) {
+		if (on) stopPolling ??= startVisiblePolling({ refresh: refreshList, doc: document });
+		else {
+			stopPolling?.();
+			stopPolling = null;
+		}
+	}
+	$: if (mounted) setPolling(view === 'split');
+
+	onMount(() => {
+		const media = window.matchMedia('(max-width: 900px)');
+		const onMedia = () => (narrow = media.matches);
+		onMedia();
+		media.addEventListener('change', onMedia);
+		const stopFocus = watchFocusRevalidation({ refresh: refreshList, win: window, doc: document });
+		stored = readStoredView(storage);
+		mounted = true;
+		return () => {
+			media.removeEventListener('change', onMedia);
+			stopFocus();
+			setPolling(false);
+		};
+	});
+	onDestroy(() => clearTimeout(searchTimer));
+</script>
+
+<svelte:head><title>Cases — Appeals Doctor</title></svelte:head>
+
+<Topbar
+	title="Cases"
+	subtitle="Cases across all your stores"
+	crumbs={[{ label: 'Dashboard', href: '/dashboard' }, { label: 'Cases' }]}
+/>
+
+<div class="sr-only" role="status" aria-live="polite">{announcement}</div>
+
+{#if !ready}
+	<div class="content-area" aria-busy="true"></div>
+{:else if view === 'table'}
+	<div class="content-area">
+		<CaseListToolbar {...toolbarProps} />
+		<CaseListStatus
+			storesError={data.storesError}
+			{storesTotal}
+			totalCount={issues.length}
+			shownCount={visible.length}
+			{query}
+		/>
+		{#if visible.length > 0}
+			<CaseTable cases={visible} columns={activeView.columns} selectedId={params.get('case')} />
+		{/if}
+	</div>
+{:else}
+	<CaseSplitShell hasSelection={!!activeCaseId} loading={detailLoading} selectionKey={routeCaseId}>
+		<CaseListToolbar slot="toolbar" {...toolbarProps} />
+		<svelte:fragment slot="list">
+			<div class="list-status">
+				<CaseListStatus
+					storesError={data.storesError}
+					{storesTotal}
+					totalCount={issues.length}
+					shownCount={visible.length}
+					{query}
+				/>
+			</div>
+			{#if visible.length > 0}
+				<CaseCompactList cases={visible} selectedId={activeCaseId} hrefFor={splitHref} />
+			{/if}
+		</svelte:fragment>
+		<slot />
+	</CaseSplitShell>
+{/if}
+
+{#if builder}
+	<CaseViewBuilder
+		editing={builder.editing}
+		initial={builder.initial}
+		{serviceOptions}
+		countFor={(f: CaseViewFilters) => countForFilters(issues, f)}
+		onSave={saveBuilder}
+		onDelete={builder.editing ? deleteBuilderView : null}
+		onClose={() => (builder = null)}
+	/>
+{/if}
+
+<style>
+	.content-area { flex: 1; overflow-y: auto; padding: 22px 26px; }
+	.list-status:not(:empty) { padding: 12px 16px 0; }
+	.sr-only {
+		position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+		overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+	}
+</style>

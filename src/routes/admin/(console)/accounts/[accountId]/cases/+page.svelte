@@ -16,7 +16,7 @@
 	$: count = (f: string) => data.cases.filter((c) => matches(c, f)).length;
 	$: list = data.cases.filter((c) => {
 		const q = search.trim().toLowerCase();
-		return matches(c, filter) && (!q || [c.number, c.service, c.subject, c.storeName, c.status, c.priority].join(' ').toLowerCase().includes(q));
+		return matches(c, filter) && (!q || [c.number, c.service, c.subject, c.storeName, c.status, c.priority, c.orderId, c.asin].join(' ').toLowerCase().includes(q));
 	});
 	$: base = `/admin/accounts/${$page.params.accountId}`;
 	$: fmtD = (iso: string) => $fmtD0(iso);
@@ -45,7 +45,7 @@
 	{:else}
 		<div class="adm-table-wrap"><table class="adm-table">
 			<caption class="adm-sr">Cases</caption>
-			<thead><tr><th scope="col">Case</th><th scope="col">Service</th><th scope="col">Store</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Opened</th><th scope="col">Updated</th><th scope="col">Record</th></tr></thead>
+			<thead><tr><th scope="col">Case</th><th scope="col">Service</th><th scope="col">Store</th><th scope="col">Order ID</th><th scope="col">ASIN</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Opened</th><th scope="col">Updated</th><th scope="col">Record</th></tr></thead>
 			<tbody>
 				{#each list as c (c.id)}
 					{@const ch = chip(c.status)}
@@ -53,6 +53,7 @@
 						<td><a class="adm-mono" href="{base}/cases/{c.id}" title="Open case">{c.number}</a><br /><span class="adm-mono adm-muted">{c.id}</span></td>
 						<td>{c.service}{#if c.subject && c.subject !== c.service}<div class="adm-muted">{c.subject}</div>{/if}</td>
 						<td>{#if c.storeId}<a href="{base}/records/store/{c.storeId}">{c.storeName}</a>{:else}{c.storeName}{/if}</td>
+						<td class="adm-mono">{c.orderId ?? '—'}</td><td class="adm-mono">{c.asin ?? '—'}</td>
 						<td><span class="chip" style="background:{ch[0]};color:{ch[1]}">{c.status}</span></td>
 						<td>{c.priority ?? '—'}</td><td>{fmtD(c.opened)}</td><td>{fmtD(c.modified)}</td>
 						<td><RowMenu items={menu(c)} /></td>

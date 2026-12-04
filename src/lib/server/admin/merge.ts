@@ -271,6 +271,7 @@ export async function mergeAccounts(ctx: Ctx, survivorId: string, sourceId: stri
 			if (c.contractIds.length) {
 				const rows = await tx<{ id: string }[]>`UPDATE service_contracts SET account_id = ${survivorId} WHERE id = ANY(${c.contractIds}) AND account_id = ${sourceId} RETURNING id`;
 				movedContractIds.push(...rows.map((r) => r.id));
+				if (movedContractIds.length) await tx`UPDATE stripe_payments SET account_id = ${survivorId} WHERE service_contract_id = ANY(${movedContractIds}) AND account_id = ${sourceId}`;
 				const sub = source.account.active_subscription_contract_id;
 				if (sub && movedContractIds.includes(sub)) {
 					await tx`UPDATE accounts SET active_subscription_contract_id = NULL WHERE id = ${sourceId}`;
@@ -293,6 +294,10 @@ export async function mergeAccounts(ctx: Ctx, survivorId: string, sourceId: stri
 				const rows = await tx<{ id: string }[]>`UPDATE activity_log SET account_id = ${survivorId} WHERE account_id = ${sourceId} RETURNING id`;
 				activityMoved = rows.length;
 			}
+
+			// 7b. The source's API integrations act as users that just moved accounts: disable them (admins re-create on the survivor).
+			await tx`UPDATE integration_clients SET status = 'disabled', disabled_at = now(), disable_reason = 'Account merged', updated_at = now()
+			         WHERE account_id = ${sourceId} AND status <> 'disabled'`;
 
 			// 8. Retire the source and record the merge
 			await tx`UPDATE accounts SET merged_into_account_id = ${survivorId}, merged_at = now() WHERE id = ${sourceId}`;

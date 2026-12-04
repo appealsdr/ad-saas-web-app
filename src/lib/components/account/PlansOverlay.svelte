@@ -1,5 +1,9 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
+	import CustomPricingBox from './CustomPricingBox.svelte';
+	import type { CustomSubscriptionState } from '$lib/custom-subscription';
+	import CustomPlanCard from './CustomPlanCard.svelte';
+	import type { AccountCustomPlan } from '$lib/custom-billing';
 
 	export let categories: { category: string; products: any[] }[];
 	export let activePlanEntryId: string | null;
@@ -8,6 +12,11 @@
 	export let activePlanCancelling = false;
 	export let activeStripeSubscriptionId: string | null;
 	export let storeCount: number;
+	export let custom: CustomSubscriptionState | null = null;
+	export let stores: { id: string; name: string }[] = [];
+	export let customPlan: AccountCustomPlan | null = null;
+	export let activePlanIsCustom = false;
+	export let activePlanPrice: number | null = null;
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -15,6 +24,8 @@
 		.flatMap((cat) => cat.products.map((p) => ({ ...p, categoryLabel: cat.category })))
 		.sort((a, b) => a.unitPrice - b.unitPrice);
 	$: currentPlanName = activePlanName ?? rows.find((r) => r.pricebookEntryId === activePlanEntryId)?.name ?? null;
+	// While a custom subscription is agreed or running, buying a standard plan would bill the client twice.
+	$: standardLocked = activePlanIsCustom || !!customPlan?.offer;
 
 	let busy = false;
 	let cancelling = false;
@@ -89,7 +100,14 @@
 		<button type="button" class="ov-x" aria-label="Close" title="Close" on:click={() => dispatch('close')}>✕</button>
 	</div>
 	<div class="ov-scroll">
-		{#if activePlanEntryId}
+		{#if activePlanIsCustom || customPlan?.offer || customPlan?.endedOn}
+			<CustomPlanCard plan={customPlan} active={activePlanIsCustom} price={activePlanPrice} endDate={activePlanEndDate} cancelling={activePlanCancelling}
+				busy={cancelling} onUpdatePayment={cancelSubscription} />
+			{#if cancelError}<div class="alert alert-error" style="margin-bottom:18px">{cancelError}</div>{/if}
+		{/if}
+		{#if activePlanIsCustom}
+			<!-- the card above describes the custom subscription -->
+		{:else if activePlanEntryId}
 			<div class="active-banner">
 				<div>
 					{#if activePlanCancelling}
@@ -125,13 +143,15 @@
 						<div class="plan-price">{formatPrice(r.unitPrice, r.currency)}<span class="plan-price-unit">/year</span></div>
 						<div class="plan-price-monthly">works out to {formatPrice(r.unitPrice / 12, r.currency)} a month</div>
 						<button type="button" data-mutates class="btn {isCurrent ? 'btn-outline' : 'btn-primary'} btn-full"
-							disabled={isCurrent || busy} on:click={() => subscribe(r.pricebookEntryId)}>
-							{isCurrent ? "You're on this plan" : busy ? 'Loading…' : `Switch to ${r.name}`}
+							disabled={isCurrent || busy || standardLocked} on:click={() => subscribe(r.pricebookEntryId)}>
+							{isCurrent ? "You're on this plan" : standardLocked ? 'Unavailable with custom plan' : busy ? 'Loading…' : `Switch to ${r.name}`}
 						</button>
 					</div>
 				{/each}
 			</div>
 		{/if}
+
+		{#if custom}<CustomPricingBox state={custom} {stores} />{/if}
 
 		<div class="faq">
 			<div class="faq-item"><div class="faq-q">What happens after 12 months?</div><div class="faq-a">It renews at the same price unless you cancel. We email you 30 days before.</div></div>

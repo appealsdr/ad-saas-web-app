@@ -21,8 +21,16 @@ import {
 	splitFullName
 } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
+import {
+	resolveAccountScope,
+	loadConversationSafe,
+	postConversationMessage,
+	markConversationRead
+} from '$lib/server/messages/conversation';
 import { listSubscriptions } from '$lib/server/salesforce';
 import { getAccountSubscription } from '$lib/server/subscription';
+import { loadCustomSubscriptionState } from '$lib/server/custom_subscription';
+import { loadAccountCustomPlan } from '$lib/server/custom_billing';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
@@ -133,17 +141,31 @@ export const load: PageServerLoad = async ({ locals }) => {
 			: Promise.resolve([] as AccountContactRow[])
 	]);
 
-	const [categories, [storeCount]] = await Promise.all([
+	const [categories, stores, custom, customPlan] = await Promise.all([
 		listSubscriptions().catch(() => []),
 		user.account_id
-			? sql<{ stores: number }[]>`SELECT count(*)::int AS stores FROM stores WHERE account_id = ${user.account_id}`
-			: Promise.resolve([{ stores: 0 }])
+			? sql<{ id: string; name: string }[]>`SELECT id, name FROM stores WHERE account_id = ${user.account_id} ORDER BY name`
+			: Promise.resolve([] as { id: string; name: string }[]),
+		user.account_id ? loadCustomSubscriptionState(user.account_id, user.id) : Promise.resolve(null),
+		user.account_id ? loadAccountCustomPlan(user.account_id) : Promise.resolve(null)
 	]);
 
+	// Account-level messages (Case_Message__c.Account__c). Streamed so the Account page
+	// renders immediately and the conversation panel shows its own loading state.
+	const accountConversation = resolveAccountScope(user)
+		.then((scope) => (scope ? loadConversationSafe(scope, user) : null))
+		.catch(() => null);
+
 	return {
+		accountConversation,
 		plans: {
 			categories,
-			storeCount: storeCount.stores,
+			storeCount: stores.length,
+			stores: stores.map((s) => ({ id: s.id, name: s.name })),
+			custom,
+			customPlan,
+			activePlanIsCustom: subscription?.custom ?? false,
+			activePlanPrice: subscription?.price ?? null,
 			activePlanEntryId: subscription?.pricebookEntryId ?? null,
 			activePlanName: subscription?.planName ?? null,
 			activePlanEndDate: subscription?.endDate?.toISOString().slice(0, 10) ?? null,
@@ -199,9 +221,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 					planName: subscription.planName,
 					price: subscription.price,
 					renews: subscription.endDate.toISOString(),
-					cancelling: subscription.cancelling
+					cancelling: subscription.cancelling,
+					custom: subscription.custom
 				}
 			: null,
+		customPlan,
 		userRole: user.role as 'owner' | 'admin' | 'member',
 		googleLinked: !!googleLink,
 		accountContacts: contactRows.map((r) => ({
@@ -225,6 +249,27 @@ export const load: PageServerLoad = async ({ locals }) => {
 };
 
 export const actions: Actions = {
+	/** Post an Account-level message (Account__c only; sender = the user's Contact). */
+	post_message: async ({ request, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const scope = await resolveAccountScope(locals.user);
+		if (!scope) return fail(404, { messageError: 'Account not found.', messageBody: '' });
+		const result = await postConversationMessage(scope, locals.user, await request.formData());
+		if (!result.ok) return fail(result.status, { messageError: result.error, messageBody: result.body });
+		return { messageSuccess: 'Message sent.' };
+	},
+
+	/** Mark an Account-level message as read (only messages of this account's conversation). */
+	mark_read: async ({ request, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const scope = await resolveAccountScope(locals.user);
+		if (!scope) return fail(404, { readError: 'Account not found.' });
+		const data = await request.formData();
+		const result = await markConversationRead(scope, locals.user, String(data.get('messageId') ?? '').trim());
+		if (!result.ok) return fail(result.status, { readError: result.error });
+		return { readSuccess: true };
+	},
+
 	/**
 	 * Retry creating the Salesforce Account + Contact for this user/account
 	 * when one or both sides never synced (e.g. the earlier sign-up attempt
@@ -671,6 +716,10 @@ export const actions: Actions = {
 			return fail(403, { contactError: 'The account owner cannot be removed.' });
 		}
 
+		if (target.user_id) {
+			const [integ] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM integration_clients WHERE default_user_id = ${target.user_id}`;
+			if (integ?.n) return fail(409, { contactError: 'This user is the default user of an API integration. Ask support to change it first.' });
+		}
 		await sql.begin(async (tx) => {
 			if (target.user_id) {
 				await tx`DELETE FROM users WHERE id = ${target.user_id} AND role <> 'owner'`;

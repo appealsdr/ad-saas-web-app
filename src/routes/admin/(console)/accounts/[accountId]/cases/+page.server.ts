@@ -13,7 +13,7 @@ export const load: PageServerLoad = async (event) => {
 	const byStore = new Map(stores.map((s) => [s.sfdc_store_id, s]));
 	const cases = res.ok
 		? await Promise.all(res.cases.map(async (c) => ({
-			id: c.Id, number: c.CaseNumber, service: c.recordTypeName ?? c.Subject ?? '—', subject: c.Subject, status: c.Status, priority: c.Priority,
+			id: c.Id, number: c.CaseNumber, service: c.recordTypeName ?? c.Subject ?? '—', subject: c.Subject, status: c.Status, priority: c.Priority, orderId: c.orderId, asin: c.asin,
 			opened: c.CreatedDate, modified: c.LastModifiedDate,
 			storeId: byStore.get(c.sfdcStoreId)?.id ?? null, storeName: byStore.get(c.sfdcStoreId)?.name ?? '—',
 			sfUrl: await salesforceUrl('Case', c.Id)

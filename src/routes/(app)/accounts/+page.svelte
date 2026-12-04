@@ -4,7 +4,9 @@
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import { page } from '$app/stores';
 	import PlansOverlay from '$lib/components/account/PlansOverlay.svelte';
+	import { formatMoney } from '$lib/custom-billing';
 	import PasswordInput from '$lib/components/ui/PasswordInput.svelte';
+	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	export let data: PageData;
@@ -82,7 +84,7 @@
 	].filter(Boolean);
 
 	$: plan = data.subscription;
-	$: planPrice = plan?.price != null ? fmtMoney(plan.price) : null;
+	$: planPrice = plan?.price != null ? (plan.custom ? formatMoney(plan.price) : fmtMoney(plan.price)) : null;
 
 	$: team = data.accountContacts.filter((c) => {
 		const q = search.trim().toLowerCase();
@@ -133,18 +135,23 @@
 				{/if}
 			</div>
 			{#if subtitleBits.length}<div class="hero-sub">{subtitleBits.join(' · ')}</div>{/if}
+			{#if $page.data.mcpEnabled}<div class="hero-sub"><a href="/accounts/connections">Connected AI assistants →</a></div>{/if}
 		</div>
+		{#if data.customPlan?.offer}
+			<button type="button" class="btn btn-primary" on:click={() => (plansOpen = true)}>Your plan is ready · {formatMoney(data.customPlan.offer.amount)}/month ›</button>
+		{/if}
 		{#if plan}
 			<button type="button" class="plan-chip" title="View subscription & plans" on:click={() => (plansOpen = true)}>
 				<div>
 					<span class="plan-label">{plan.planName ?? 'Subscription'} plan</span>
-					{#if planPrice}<span class="plan-price">{planPrice}<small>/year</small></span>{/if}
-					{#if plan.cancelling}<span class="plan-renews ending">Ends {fmtDate(plan.renews)} · cancelled</span>{:else}<span class="plan-renews">Renews {fmtDate(plan.renews)}</span>{/if}
+					{#if planPrice}<span class="plan-price">{planPrice}<small>{plan.custom ? '/month' : '/year'}</small></span>{/if}
+					{#if data.customPlan?.active?.paymentFailed}<span class="plan-renews ending">Payment needed</span>
+					{:else if plan.cancelling}<span class="plan-renews ending">Ends {fmtDate(plan.renews)} · cancelled</span>{:else}<span class="plan-renews">Renews {fmtDate(plan.renews)}</span>{/if}
 				</div>
 				<span class="chev">›</span>
 			</button>
-		{:else}
-			<button type="button" class="btn btn-primary" on:click={() => (plansOpen = true)}>Subscribe · from $100/year ›</button>
+		{:else if !data.customPlan?.offer}
+			<button type="button" class="btn btn-primary" data-mutates on:click={() => (plansOpen = true)}>Subscribe · from $100/year ›</button>
 		{/if}
 	</section>
 
@@ -209,6 +216,23 @@
 				{/if}
 			</div>
 		</div>
+	</div>
+
+	<!-- ── Account-level messages (independent of Store and Case conversations) ── -->
+	<div class="account-messages" id="account-messages">
+		{#await data.accountConversation}
+			<ConversationPanel loading title="Account messages" tone="navy" scopeBadge="All stores" idPrefix="acct-msg" height={620} />
+		{:then conversation}
+			<ConversationPanel
+				{conversation}
+				title="Account messages"
+				tone="navy"
+				scopeBadge="General · not tied to a store or case"
+				scopeSubtitle={data.localAccount?.name ?? null}
+				idPrefix="acct-msg"
+				height={620}
+			/>
+		{/await}
 	</div>
 </div>
 
@@ -518,6 +542,7 @@
 	.plan-renews.ending { color: #b45309; font-weight: 700; }
 	.chev { font-size: 16px; color: var(--grey-text); }
 
+	.account-messages { margin-top: 20px; }
 	.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
 	.card {
 		background: white; border: 1px solid var(--grey-line); border-radius: 12px;

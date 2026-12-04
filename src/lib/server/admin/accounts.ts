@@ -141,6 +141,26 @@ export async function getAccount(accountId: string): Promise<AccountDetail | nul
 	return rows[0] ?? null;
 }
 
+/** Whether the global Messages tab is on for this account. Rollout-safe: false if migration 041 has not run yet. */
+export async function getMessagesEnabled(accountId: string): Promise<boolean> {
+	try {
+		const [r] = await sql<{ messages_enabled: boolean }[]>`SELECT messages_enabled FROM accounts WHERE id = ${accountId}`;
+		return r?.messages_enabled === true;
+	} catch {
+		return false;
+	}
+}
+
+/** Whether the AI connector is on for this account (the per-account kill switch). Rollout-safe: false before migration 042. */
+export async function getMcpEnabled(accountId: string): Promise<boolean> {
+	try {
+		const [r] = await sql<{ mcp_enabled: boolean }[]>`SELECT mcp_enabled FROM accounts WHERE id = ${accountId}`;
+		return r?.mcp_enabled === true;
+	} catch {
+		return false;
+	}
+}
+
 export async function accountSummary(accountId: string) {
 	const [r] = await sql<
 		{ users: number; active_users: number; stores: number; connected_stores: number; contracts: number; owner_email: string | null }[]

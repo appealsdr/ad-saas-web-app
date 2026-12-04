@@ -33,7 +33,7 @@
 
 	const STATUS_BADGE: Record<string, string> = {
 		new: 'badge-orange', open: 'badge-orange',
-		working: 'badge-blue', 'in progress': 'badge-blue',
+		working: 'badge-blue', 'in progress': 'badge-blue', 'in progress - tech': 'badge-blue',
 		'waiting on client': 'badge-red', waiting: 'badge-red', pending: 'badge-red',
 		closed: 'badge-green', resolved: 'badge-green'
 	};
@@ -85,7 +85,7 @@
 				{/if}
 			</div>
 		</a>
-		<a class="stat-card" href="/issues?filter=waiting">
+		<a class="stat-card" href="/issues?status=waiting">
 			<div class="stat-label">Action Required</div>
 			<div class="stat-value" class:warn={data.stats.pendingFiles > 0}>{data.stats.pendingFiles}</div>
 			<div class="stat-sub">
@@ -209,6 +209,8 @@
 						<tr>
 							<th>Case</th>
 							<th>Store</th>
+							<th>Order ID</th>
+							<th>ASIN</th>
 							<th>Status</th>
 							<th>Updated</th>
 						</tr>
@@ -228,6 +230,8 @@
 									<CaseStepsCell steps={c.steps} closed={/closed|resolved/i.test(c.Status)} />
 								</td>
 								<td>{c.storeName ?? '—'}</td>
+								<td class="muted-small">{c.orderId ?? '—'}</td>
+								<td class="muted-small">{c.asin ?? '—'}</td>
 								<td><span class={`badge ${badgeClass(c.Status)}`}>{c.Status}</span></td>
 								<td class="muted-small">{fmtRelative(c.LastModifiedDate)}</td>
 							</tr>

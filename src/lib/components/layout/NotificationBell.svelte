@@ -1,38 +1,25 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	interface NotificationItem {
-		id: string;
-		title: string;
-		subtitle: string;
-		href: string;
-	}
+	import { notifications, refreshNotifications } from '$stores/notifications';
+	import {
+		desktopStatus,
+		disableDesktopNotifications,
+		enableDesktopNotifications,
+		syncDesktopStatus
+	} from '$lib/notifications/desktop';
 
 	let open = false;
-	let loading = true;
-	let error = false;
-	let items: NotificationItem[] = [];
-	let total = 0;
+	$: ({ items, total, loading, error } = $notifications);
 
-	async function load() {
-		loading = true;
-		error = false;
-		try {
-			const res = await fetch('/api/notifications');
-			if (!res.ok) throw new Error('bad response');
-			const data = await res.json();
-			items = data.items ?? [];
-			total = data.total ?? items.length;
-		} catch {
-			error = true;
-		} finally {
-			loading = false;
-		}
-	}
+	const load = refreshNotifications;
 
 	function toggle() {
 		open = !open;
-		if (open) load();
+		if (open) {
+			syncDesktopStatus();
+			load();
+		}
 	}
 
 	function close() {
@@ -81,6 +68,18 @@
 					</a>
 				{/each}
 			{/if}
+			{#if $desktopStatus === 'off'}
+				<div class="notif-desktop">
+					<button type="button" on:click|stopPropagation={enableDesktopNotifications}>Enable desktop notifications</button>
+				</div>
+			{:else if $desktopStatus === 'on'}
+				<div class="notif-desktop">
+					Desktop notifications are on.
+					<button type="button" on:click|stopPropagation={disableDesktopNotifications}>Turn off</button>
+				</div>
+			{:else if $desktopStatus === 'blocked'}
+				<div class="notif-desktop">Desktop notifications are blocked. Allow them in your browser's site settings.</div>
+			{/if}
 			<a class="notif-more" href="/dashboard" on:click={close}>View more →</a>
 		</div>
 	{/if}
@@ -124,6 +123,14 @@
 	.notif-item:hover { background: #fafafa; }
 	.notif-item-title { font-size: 12px; font-weight: 700; color: var(--navy); }
 	.notif-item-sub { font-size: 11px; color: var(--grey-text); margin-top: 2px; }
+	.notif-desktop {
+		padding: 10px 14px; font-size: 11px; color: var(--grey-text); text-align: center;
+		border-bottom: 1px solid var(--grey-line);
+	}
+	.notif-desktop button {
+		background: none; border: none; padding: 0; cursor: pointer;
+		font: inherit; font-weight: 600; color: var(--navy); text-decoration: underline;
+	}
 	.notif-more {
 		display: block; text-align: center; padding: 10px 14px;
 		font-size: 12px; font-weight: 600; color: var(--orange, #ea580c);
