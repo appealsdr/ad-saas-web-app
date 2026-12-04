@@ -70,6 +70,7 @@ export const INVENTORY: TableEntry[] = [
 	{ name: 'balance_payment_applications', view: null, note: 'Idempotency ledger for deposit balance payments (PaymentIntent → Payment__c). Metadata only.', hidden: [] },
 	{ name: 'admin_login_challenges', view: null, note: 'Metadata only: every column is security state (token hash, attempts, next path).', hidden: ['*'] },
 	{ name: 'admin_rate_limits', view: null, note: 'Metadata only: rate-limit keys embed emails and IP addresses.', hidden: ['*'] },
+	{ name: 'case_views', view: null, note: 'Saved views of the Cases tab (user-chosen names, filters, columns). Metadata only.', hidden: [] },
 	{ name: 'platform_flags', view: null, note: 'Platform-wide switches (MCP kill switch). Metadata only.', hidden: [] },
 	{ name: 'oauth_clients', view: null, note: 'MCP OAuth clients registered dynamically (public clients). Metadata only.', hidden: [] },
 	{ name: 'oauth_grants', view: null, note: 'MCP connections: which user connected which client with which scopes. Metadata only.', hidden: [] },

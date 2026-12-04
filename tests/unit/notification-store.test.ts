@@ -57,3 +57,22 @@ describe('new-notification pop-up', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe('arrival listeners', () => {
+	it('hear only new items, until they unsubscribe', async () => {
+		vi.resetModules();
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		const mod = await import('../../src/lib/stores/notifications');
+		const heard: string[][] = [];
+		const stop = mod.onNotificationsArrived((items) => heard.push(items.map((i) => i.id)));
+		for (const ids of [['a'], ['b', 'a'], ['b', 'a']]) {
+			fetchMock.mockResolvedValueOnce(respond(ids));
+			await mod.refreshNotifications();
+		}
+		stop();
+		fetchMock.mockResolvedValueOnce(respond(['c']));
+		await mod.refreshNotifications();
+		expect(heard).toEqual([['b']]);
+	});
+});

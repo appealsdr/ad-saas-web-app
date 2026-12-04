@@ -41,6 +41,15 @@ let inflight: Promise<void> | null = null;
 /** Ids already known to this tab; null until the first successful load. */
 let seen: Set<string> | null = null;
 
+type ArrivalListener = (items: NotificationItem[]) => void;
+const arrivalListeners = new Set<ArrivalListener>();
+
+/** Called with the items that arrived since the last load. Returns the unsubscribe. */
+export function onNotificationsArrived(listener: ArrivalListener): () => void {
+	arrivalListeners.add(listener);
+	return () => void arrivalListeners.delete(listener);
+}
+
 export function dismissNotificationPopup(id: string): void {
 	notifications.update((s) => ({ ...s, popup: s.popup.filter((i) => i.id !== id) }));
 }
@@ -62,6 +71,7 @@ async function load(): Promise<void> {
 			loading: false,
 			error: false
 		}));
+		if (arrived.length) for (const listener of arrivalListeners) listener(arrived);
 	} catch {
 		// After a successful load, a failed background refresh keeps what's on screen.
 		notifications.update((s) => ({ ...s, loading: false, error: !seen }));
