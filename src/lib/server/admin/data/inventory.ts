@@ -61,7 +61,17 @@ export const INVENTORY: TableEntry[] = [
 	{ name: 'balance_payment_applications', view: null, note: 'Idempotency ledger for deposit balance payments (PaymentIntent → Payment__c). Metadata only.', hidden: [] },
 	{ name: 'admin_login_challenges', view: null, note: 'Metadata only: every column is security state (token hash, attempts, next path).', hidden: ['*'] },
 	{ name: 'admin_rate_limits', view: null, note: 'Metadata only: rate-limit keys embed emails and IP addresses.', hidden: ['*'] },
-	{ name: 'admin_sql_active', view: null, note: 'Metadata only: operational lock table for the SQL runner.', hidden: ['*'] }
+	{ name: 'admin_sql_active', view: null, note: 'Metadata only: operational lock table for the SQL runner.', hidden: ['*'] },
+	// Amazon monitoring (039, investigation-api) — metadata-only until reviewed for the explorer.
+	{ name: 'store_amazon_health', view: null, note: 'Per-store SP-API / SPN connection health and latest account health. Metadata only.', hidden: [] },
+	{ name: 'spapi_connection_events', view: null, note: 'SP-API / SPN connection state changes (synced to Salesforce). Metadata only.', hidden: [] },
+	{ name: 'spapi_subscriptions', view: null, note: 'SP-API Notifications subscriptions per store. Metadata only.', hidden: [] },
+	{ name: 'spapi_notifications', view: null, note: 'SP-API Notifications inbox (raw Amazon payloads). Metadata only.', hidden: ['*'] },
+	{ name: 'spapi_report_requests', view: null, note: 'In-flight and completed SP-API report requests. Metadata only.', hidden: [] },
+	{ name: 'spapi_snapshots', view: null, note: 'Normalized SP-API evidence snapshots (account health, listing issues, finances). Metadata only.', hidden: ['*'] },
+	{ name: 'spapi_issue_findings', view: null, note: 'Detected Amazon account issues and the Salesforce Case each one opened. Metadata only.', hidden: [] },
+	{ name: 'job_locks', view: null, note: 'Metadata only: lease locks for scheduled jobs.', hidden: ['*'] },
+	{ name: 'job_runs', view: null, note: 'Scheduled job run history (status, stats). Metadata only.', hidden: [] }
 ];
 
 export const INVENTORY_BY_NAME = new Map(INVENTORY.map((e) => [e.name, e]));

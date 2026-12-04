@@ -1,5 +1,7 @@
 # SP-API — Violation / Performance Notifications & Account Health (Design + Verification)
 
+> **Superseded (2026-11-20)** by [`docs/spapi-investigation.md`](docs/spapi-investigation.md) on the `investigation-api` branch — open items below are answered there (§9).
+
 > **Status:** Planning only — **not built yet.**
 > **Created:** 2026-07-01 · **Revisit:** ~2026-07-08 (1 week)
 > **Goal:** Receive Amazon **violation & performance notifications** and **account-health "at risk"** signals per connected store, store them, sync to Salesforce, and surface them in the app.
