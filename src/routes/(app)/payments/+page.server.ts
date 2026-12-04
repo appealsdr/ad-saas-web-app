@@ -14,6 +14,7 @@ import { sql } from '$lib/server/db';
 import { sfdcQuery } from '$lib/server/salesforce';
 import { logError } from '$lib/server/error_log';
 import { isSalesforceId, soqlList, soqlString } from '$lib/server/salesforce/soql';
+import { listSubscriptionContractIds } from '$lib/server/salesforce/contract-type';
 
 interface ContractRow {
 	id: string;
@@ -147,11 +148,28 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const linesBy = new Map<string, LineRow[]>();
 	for (const l of lines) linesBy.set(l.service_contract_id, [...(linesBy.get(l.service_contract_id) ?? []), l]);
 
+	const sfIds = rows.map((r) => r.sfdc_service_contract_id).filter((x): x is string => !!x);
+
+	// Contract_Type__c decides how a contract is collected, so it also decides the label. Salesforce-only contracts
+	// have no local kind, and a custom subscription is not stored locally until started. Best-effort.
+	try {
+		const subscriptions = await listSubscriptionContractIds(sfIds);
+		for (const r of rows) if (r.sfdc_service_contract_id && subscriptions.has(r.sfdc_service_contract_id)) r.kind = 'subscription';
+	} catch (e) {
+		await logError({
+			source: 'payments.list',
+			operation: 'fetch_contract_types',
+			severity: 'warn',
+			userId: locals.user.id,
+			accountId: user.account_id,
+			errorMessage: e instanceof Error ? e.message : String(e)
+		});
+	}
+
 	// Salesforce payments, best-effort.
 	let sfPayments: SfPayment[] = [];
 	let paymentsError: string | null = null;
 	let sfNames = new Map<string, string>();
-	const sfIds = rows.map((r) => r.sfdc_service_contract_id).filter((x): x is string => !!x);
 	if (sfIds.length) {
 		try {
 			sfNames = await fetchSfContractNames(sfIds).catch(() => new Map<string, string>());
