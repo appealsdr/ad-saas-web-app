@@ -22,7 +22,7 @@ const expiresAt = process.argv[4] ? new Date(process.argv[4]) : null;
 
 if (!label || scopes.length === 0) {
 	console.error('Usage: node scripts/issue-api-key.mjs "<label>" <scope1,scope2> [expiresAt ISO date]');
-	console.error('Valid scopes: provision, reset_password');
+	console.error('Valid scopes: provision, reset_password, jobs (scheduler only — never give jobs to Salesforce)');
 	process.exit(1);
 }
 

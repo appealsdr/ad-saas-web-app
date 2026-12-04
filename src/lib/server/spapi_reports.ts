@@ -29,7 +29,7 @@ const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 2 * 60 * 1000;
 
 /** SP-API is split into three regional endpoints. */
-const REGION_BASE_URL: Record<'NA' | 'EU' | 'FE', string> = {
+export const REGION_BASE_URL: Record<'NA' | 'EU' | 'FE', string> = {
 	NA: 'https://sellingpartnerapi-na.amazon.com',
 	EU: 'https://sellingpartnerapi-eu.amazon.com',
 	FE: 'https://sellingpartnerapi-fe.amazon.com'
@@ -71,6 +71,17 @@ const MARKETPLACE_ID_TO_CODE: Record<string, string> = Object.fromEntries(
 /** Amazon marketplace ID (e.g. "ATVPDKIKX0DER") → this app's short code (e.g. "US"), or null if unrecognized. */
 export function marketplaceIdToCode(marketplaceId: string): string | null {
 	return MARKETPLACE_ID_TO_CODE[marketplaceId] ?? null;
+}
+
+/** Every recognized Amazon marketplace id in a store's ';'-joined marketplaces string (deduped, in order). */
+export function marketplaceIdsForCodes(marketplaces: string | null): string[] {
+	if (!marketplaces) return [];
+	const ids: string[] = [];
+	for (const raw of marketplaces.split(';')) {
+		const m = MARKETPLACES[raw.trim().toUpperCase()];
+		if (m && !ids.includes(m.id)) ids.push(m.id);
+	}
+	return ids;
 }
 
 /** First marketplace code from a store's ';'-joined marketplaces string that we recognize. */
