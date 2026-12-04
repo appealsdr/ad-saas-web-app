@@ -6,7 +6,7 @@
 	$: q = data.from ? `?from=${encodeURIComponent(data.from)}` : '';
 	const tabs: [string, string][] = [
 		['', 'Overview'], ['/users', 'Users'], ['/stores', 'Stores'], ['/cases', 'Cases'],
-		['/billing', 'Billing'], ['/documents', 'Documents'], ['/integrations', 'Integrations'], ['/activity', 'App activity'], ['/logs', 'Logs'], ['/data', 'Data']
+		['/billing', 'Billing'], ['/documents', 'Documents'], ['/integrations', 'Integrations'], ['/spapi', 'SP-API Monitoring'], ['/activity', 'App activity'], ['/logs', 'Logs'], ['/data', 'Data']
 	];
 	// Use the destination while navigating so the clicked tab is active immediately.
 	const RECORD_TAB: Record<string, string> = { store: '/stores', user: '/users', contract: '/billing' };

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { canCreateCases, canWriteSalesforce, parseMonitorConfig, storeAllowed, validateMonitorConfig } from '$lib/server/amazon_monitor/config';
+import { canAffectCustomers, canCreateCases, canWriteSalesforce, manualCheckConfig, parseMonitorConfig, storeAllowed, validateMonitorConfig } from '$lib/server/amazon_monitor/config';
 import { ISSUE_TYPES, SOURCES, issueType } from '$lib/server/amazon_monitor/catalog';
 import { parseNotificationMessage, readAccountStatusChange, normalizeAccountStatus } from '$lib/server/amazon_monitor/spn-types';
 import { fulfillmentModel, normalizePerformanceReport, type PerformanceSnapshot } from '$lib/server/amazon_monitor/performance';
@@ -28,11 +28,27 @@ describe('config is safe by default', () => {
 		expect(canWriteSalesforce(c)).toBe(false);
 		expect(canCreateCases(c)).toBe(false);
 	});
-	it('case creation needs all three switches', () => {
-		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_CREATE_CASES: 'true' }))).toBe(false);
-		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false' }))).toBe(false);
-		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CREATE_CASES: 'true' }))).toBe(false);
-		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CREATE_CASES: 'true' }))).toBe(true);
+	it('without CUSTOMER_FACING nothing a customer sees can change, whatever else is on', () => {
+		const c = parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_SYNC_SALESFORCE: 'true' });
+		expect(c.customerFacing).toBe(false);
+		expect(canAffectCustomers(c)).toBe(false);
+		expect(canWriteSalesforce(c)).toBe(false);
+		expect(canCreateCases(c)).toBe(false);
+		expect(validateMonitorConfig(c).join(' ')).toMatch(/CUSTOMER_FACING/);
+	});
+	it('a manual check is observe-only even when the environment is fully live', () => {
+		const live = parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CUSTOMER_FACING: 'true', SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_SYNC_SALESFORCE: 'true' });
+		const m = manualCheckConfig(live, 'store-1');
+		expect(canAffectCustomers(m)).toBe(false);
+		expect(canCreateCases(m)).toBe(false);
+		expect(m.spn.selfHeal).toBe(false);
+		expect(m.storeAllowlist).toEqual(['store-1']);
+	});
+	it('case creation needs every switch', () => {
+		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))).toBe(false);
+		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))).toBe(false);
+		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))).toBe(false);
+		expect(canCreateCases(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))).toBe(true);
 	});
 	it('garbage values fall back to the safe default, numbers are clamped', () => {
 		const c = parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'yesplease', SPAPI_MONITOR_DRY_RUN: 'nah', SPAPI_MONITOR_MAX_CASES_PER_RUN: '99999', SPAPI_MONITOR_RUN_BUDGET_MS: 'abc' });
@@ -59,7 +75,7 @@ describe('config is safe by default', () => {
 		const p = validateMonitorConfig(parseMonitorConfig({ SPN_ENABLED: 'true', SPN_SQS_QUEUE_URL: 'https://sqs', SPN_SQS_DESTINATION_ID: 'd-sqs' }));
 		expect(p.some((x) => x.includes('LISTINGS_ITEM_ISSUES_CHANGE') && x.includes('SPN_EVENTBRIDGE_DESTINATION_ID'))).toBe(true);
 		expect(p.some((x) => x.includes('ACCOUNT_STATUS_CHANGED'))).toBe(false);
-		expect(validateMonitorConfig(parseMonitorConfig({ SPAPI_MONITOR_CREATE_CASES: 'true' }))[0]).toMatch(/DRY_RUN/);
+		expect(validateMonitorConfig(parseMonitorConfig({ SPAPI_MONITOR_CREATE_CASES: 'true', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))[0]).toMatch(/DRY_RUN/);
 	});
 });
 

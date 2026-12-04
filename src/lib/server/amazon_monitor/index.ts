@@ -8,8 +8,8 @@
  */
 import { sql } from '../db';
 import { logError, describeError } from '../error_log';
-import { getStoreAccessToken } from '../spapi';
-import { canWriteSalesforce, getMonitorConfig, spnDestinationFor } from './config';
+import { monitorAccessToken } from './tokens';
+import { canAffectCustomers, canWriteSalesforce, getMonitorConfig, spnDestinationFor } from './config';
 import { nextSpapiHealth, type SpapiHealth } from './connection-health';
 import { connectionCheckJob, syncConnectionToSalesforce } from './connection-check';
 import { issueScanJob } from './issue-scan';
@@ -33,6 +33,9 @@ export function runMonitorJob(name: JobName, cursor: string | null): Promise<Job
 const HOOK_TIMEOUT_MS = 8_000;
 
 /**
+ * Does nothing in admin-only mode, so the seller's sign-in is never slowed down;
+ * the scheduled or manual check picks the store up instead.
+ *
  * Right after a seller (re)connects: mark the connection healthy, record the
  * event, subscribe SPN types, and tell Salesforce — so Salesforce learns about
  * the connection immediately instead of at the next daily check. Never throws
@@ -40,7 +43,7 @@ const HOOK_TIMEOUT_MS = 8_000;
  */
 export async function onStoreConnected(storeId: string): Promise<void> {
 	const cfg = getMonitorConfig();
-	if (!cfg.enabled) return;
+	if (!canAffectCustomers(cfg)) return;
 	const work = (async () => {
 		const prev = await ensureHealthRow(storeId);
 		const t = nextSpapiHealth({ health: prev.spapi_health as SpapiHealth, failureCount: prev.spapi_failure_count }, { kind: 'ok' }, cfg.lostAfterFailures);
@@ -53,7 +56,7 @@ export async function onStoreConnected(storeId: string): Promise<void> {
 			          VALUES (${storeId}, 'spapi', ${t.event}, ${prev.spapi_health}, 'healthy', 'Seller completed Amazon consent')`;
 		}
 		if (cfg.spn.enabled && !cfg.dryRun) {
-			const token = await getStoreAccessToken(storeId);
+			const token = await monitorAccessToken(storeId);
 			for (const type of token ? cfg.spn.notificationTypes : []) {
 				const def = SPN_TYPES[type];
 				const destinationId = spnDestinationFor(cfg.spn, type);

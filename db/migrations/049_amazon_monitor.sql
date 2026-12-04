@@ -202,3 +202,20 @@ CREATE TABLE IF NOT EXISTS job_runs (
   finished_at  TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs (job, started_at DESC);
+
+-- ─── 9. Manual checks from the admin panel, and change history ──────────────
+ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS store_id UUID REFERENCES stores(id) ON DELETE CASCADE;
+ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS requested_by TEXT;
+ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS trace JSONB;
+CREATE INDEX IF NOT EXISTS idx_job_runs_store ON job_runs (store_id, started_at DESC) WHERE store_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS spapi_monitor_changes (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id     UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  area         TEXT NOT NULL,
+  subject      TEXT NOT NULL,
+  old_value    TEXT,
+  new_value    TEXT,
+  occurred_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_spapi_monitor_changes_store ON spapi_monitor_changes (store_id, occurred_at DESC);

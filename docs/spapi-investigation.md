@@ -3,6 +3,7 @@
 > **Branch:** `investigation-api` (from `staging` @ `b5ebddd`) · **Date:** 2026-11-20
 > **Status:** design + working, switched-off implementation. Nothing runs until `SPAPI_MONITOR_ENABLED=true`. Nothing is written to Salesforce until dry run is turned off, and Cases need a third switch on top of that.
 > Supersedes the planning notes in [`SPAPI_NOTIFICATIONS_PLAN.md`](../SPAPI_NOTIFICATIONS_PLAN.md) (its open questions are answered in §9).
+> **Current phase: admin-only observation.** Nothing customer-visible happens unless `SPAPI_MONITOR_CUSTOMER_FACING=true`; see [spapi-monitoring-tracked-data.md](spapi-monitoring-tracked-data.md). Statements below about writes to Salesforce, store status or the connect hook assume that switch is on.
 
 **Terminology.** "SN / SPN" in the request is read as **SP-API Notifications**: Amazon's Notifications API, which pushes events such as "account at risk" or "listing suppressed" to a queue we own. "SP-API" is the per-store Login-with-Amazon connection the app already has (`/auth/spapi/*`, `src/lib/server/spapi.ts`).
 
@@ -40,6 +41,7 @@ All are optional. **Defaults are safe:** with no variables set, nothing runs.
 |---|---|---|
 | `SPAPI_MONITOR_ENABLED` | `false` | Master switch. When off, every job returns `skipped`. |
 | `SPAPI_MONITOR_DRY_RUN` | `true` | Detect and record locally. **Write nothing to Salesforce** and don't create SPN subscriptions. |
+| `SPAPI_MONITOR_CUSTOMER_FACING` | `false` | Required for anything a customer can see: Salesforce records and Cases, store status writes, work during sign-in. |
 | `SPAPI_MONITOR_SYNC_SALESFORCE` | `false` | Push connection status and events to Salesforce. Needs dry run off. |
 | `SPAPI_MONITOR_CREATE_CASES` | `false` | Open Salesforce Cases. Needs the master switch on **and** dry run off. |
 | `SPAPI_MONITOR_STORE_ALLOWLIST` | (all) | Comma-separated store ids. When set, only these stores are touched (pilot). |
@@ -357,7 +359,7 @@ stateDiagram-v2
 
 ## 7. Safety measures
 
-1. **Three independent switches** for Cases (`ENABLED`, `DRY_RUN=false`, `CREATE_CASES`). An unparseable value falls back to the safe default, never to "on".
+1. **Four independent switches** for Cases (`ENABLED`, `DRY_RUN=false`, `CUSTOMER_FACING`, `CREATE_CASES`). An unparseable value falls back to the safe default, never to "on".
 2. **Dry run by default:** detection runs for real and is visible in `spapi_issue_findings`, `job_runs` and the job response (`cases_would_create`, plus titles), but there are zero Salesforce or Amazon writes.
 3. **Pilot allowlist** of store ids.
 4. **Caps:** cases per run, cases per store per day, stores per call, time budget per call.
@@ -389,7 +391,7 @@ stateDiagram-v2
 | 1. Apply migration 049, deploy | all off | nothing changes |
 | 2. Dry run on 3–5 pilot stores | `ENABLED`, `ALLOWLIST` | a week of findings reviewed by the team; violation tiers calibrated |
 | 3. SPN on for the pilot | `SPN_*`, `DRY_RUN=false` (no sync / cases yet) | notifications arrive, subscriptions active, DLQ empty |
-| 4. Salesforce status sync | `SYNC_SALESFORCE` + SF fields/object/Flows created | Store__c fields filled, Lost alert tested by revoking a test seller |
+| 4. Salesforce status sync | `CUSTOMER_FACING`, `SYNC_SALESFORCE` + SF fields/object/Flows created | Store__c fields filled, Lost alert tested by revoking a test seller |
 | 5. Cases for the pilot | `CREATE_CASES`, low caps | cases correct and not duplicated for 2 weeks |
 | 6. Widen | remove allowlist, raise caps gradually | — |
 
@@ -426,9 +428,10 @@ Verified 2026-11-20 against `developer-docs.amazon/sp-api` (the old `developer-d
 
 | File | What |
 |---|---|
-| `db/migrations/049_amazon_monitor.sql` | 9 additive tables: health, events, subscriptions, inbox, report requests, snapshots, findings, job locks, job runs |
+| `db/migrations/049_amazon_monitor.sql` | 10 additive tables: change history, health, events, subscriptions, inbox, report requests, snapshots, findings, job locks, job runs |
 | `src/lib/server/amazon_monitor/config.ts` | env parsing, safe defaults, validation, switch helpers |
 | `…/catalog.ts` | case types × coverage × sources × evidence (§5.5), Amazon targets |
+| `…/manual.ts`, `trace.ts`, `changes.ts`, `tokens.ts`, `admin-view.ts` | admin manual check, step trace, change history, read-only tokens, admin read model |
 | `…/spn-types.ts` | SPN type registry (destination, payload version, role), envelope parser |
 | `…/performance.ts` | Account Health report normalizer, fulfilment model |
 | `…/detectors.ts` | pure detection rules |

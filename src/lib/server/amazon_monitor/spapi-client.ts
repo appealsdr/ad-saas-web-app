@@ -15,6 +15,7 @@ import { gunzipSync } from 'node:zlib';
 import { getSpapiConfig } from '../spapi';
 import { REGION_BASE_URL } from '../spapi_reports';
 import type { FinanceItem, ListingIssueItem } from './detectors';
+import { traceCall } from './trace';
 
 const TOKEN_URL = 'https://api.amazon.com/auth/o2/token';
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -53,8 +54,12 @@ export async function spapiRequest<T>(opts: RequestOptions): Promise<T> {
 	const maxRetries = opts.maxRetries ?? 2;
 
 	for (let attempt = 0; ; attempt++) {
+		const started = Date.now();
+		const method = opts.method ?? 'GET';
+		const call = (status: number | null, error: string | null) =>
+			traceCall({ operation: opts.operation, method, path: opts.path, status, ms: Date.now() - started, error });
 		const res = await fetch(url, {
-			method: opts.method ?? 'GET',
+			method,
 			headers: {
 				'x-amz-access-token': opts.accessToken,
 				'content-type': 'application/json',
@@ -62,8 +67,12 @@ export async function spapiRequest<T>(opts: RequestOptions): Promise<T> {
 			},
 			body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+		}).catch((e: unknown) => {
+			call(null, e instanceof Error ? e.message : String(e));
+			throw e;
 		});
 		const text = await res.text();
+		call(res.status, res.ok ? null : text);
 		if (res.ok) return (text ? JSON.parse(text) : {}) as T;
 
 		const retryable = res.status === 429 || res.status >= 500;

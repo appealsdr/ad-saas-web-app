@@ -88,6 +88,7 @@ export const INVENTORY: TableEntry[] = [
 	{ name: 'spapi_snapshots', view: null, note: 'Normalized SP-API evidence snapshots (account health, listing issues, finances). Metadata only.', hidden: ['*'] },
 	{ name: 'spapi_issue_findings', view: null, note: 'Detected Amazon account issues and the Salesforce Case each one opened. Metadata only.', hidden: [] },
 	{ name: 'job_locks', view: null, note: 'Metadata only: lease locks for scheduled jobs.', hidden: ['*'] },
+	{ name: 'spapi_monitor_changes', view: null, note: 'History of changes seen between Amazon checks. Metadata only.', hidden: [] },
 	{ name: 'job_runs', view: null, note: 'Scheduled job run history (status, stats). Metadata only.', hidden: [] }
 ];
 

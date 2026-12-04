@@ -8,6 +8,8 @@
  *   SPAPI_MONITOR_DRY_RUN=true        detect + record findings locally, write NOTHING to Salesforce
  *   SPAPI_MONITOR_CREATE_CASES=false  a second, separate key for opening Cases (needs DRY_RUN=false too)
  *   SPN_ENABLED=false                 no SQS polling, no subscription management
+ *   SPAPI_MONITOR_CUSTOMER_FACING=false  admin-only: nothing a customer can see is changed
+ *                                     (no Salesforce writes or Cases, no store status writes)
  *
  * Rollout is therefore: enable → watch findings in dry run → turn on
  * Salesforce status sync → pilot case creation on an allowlist of stores →
@@ -55,6 +57,8 @@ export interface SpnConfig {
 export interface MonitorConfig {
 	enabled: boolean;
 	dryRun: boolean;
+	/** SPAPI_MONITOR_CUSTOMER_FACING — off = results stay in the monitor's own tables, for the admin panel only. */
+	customerFacing: boolean;
 	createCases: boolean;
 	/** SPAPI_MONITOR_SYNC_SALESFORCE — push connection status + events to Salesforce (needs DRY_RUN=false). */
 	syncSalesforce: boolean;
@@ -148,6 +152,7 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 	return {
 		enabled: bool(e.SPAPI_MONITOR_ENABLED, false),
 		dryRun: bool(e.SPAPI_MONITOR_DRY_RUN, true),
+		customerFacing: bool(e.SPAPI_MONITOR_CUSTOMER_FACING, false),
 		createCases: bool(e.SPAPI_MONITOR_CREATE_CASES, false),
 		syncSalesforce: bool(e.SPAPI_MONITOR_SYNC_SALESFORCE, false),
 		storeAllowlist: allowlist.length ? allowlist : null,
@@ -182,14 +187,37 @@ export function getMonitorConfig(): MonitorConfig {
 	return parseMonitorConfig(env as EnvLike);
 }
 
-/** Salesforce writes of any kind (status sync, events, cases) are allowed. */
-export function canWriteSalesforce(cfg: MonitorConfig): boolean {
-	return cfg.enabled && !cfg.dryRun;
+/** The monitor may change things a customer can see (store status, Salesforce records). */
+export function canAffectCustomers(cfg: MonitorConfig): boolean {
+	return cfg.enabled && !cfg.dryRun && cfg.customerFacing;
 }
 
-/** Opening Salesforce Cases is allowed — requires three independent switches. */
+/** Salesforce writes of any kind (status sync, events, cases) are allowed. */
+export function canWriteSalesforce(cfg: MonitorConfig): boolean {
+	return canAffectCustomers(cfg);
+}
+
+/** Opening Salesforce Cases is allowed — requires every switch. Customers see these Cases. */
 export function canCreateCases(cfg: MonitorConfig): boolean {
-	return cfg.enabled && !cfg.dryRun && cfg.createCases;
+	return canAffectCustomers(cfg) && cfg.createCases;
+}
+
+/**
+ * Configuration for a check an admin starts by hand: one store, observe only,
+ * whatever the environment says. It reads from Amazon and writes only to the
+ * monitor's own tables.
+ */
+export function manualCheckConfig(cfg: MonitorConfig, storeId: string): MonitorConfig {
+	return {
+		...cfg,
+		enabled: true,
+		dryRun: true,
+		customerFacing: false,
+		createCases: false,
+		syncSalesforce: false,
+		storeAllowlist: [storeId],
+		spn: { ...cfg.spn, selfHeal: false }
+	};
 }
 
 /** Store passes the pilot allowlist (no allowlist = every store). */
@@ -203,6 +231,9 @@ export function storeAllowed(cfg: MonitorConfig, storeId: string): boolean {
  */
 export function validateMonitorConfig(cfg: MonitorConfig): string[] {
 	const problems: string[] = [];
+	if ((cfg.createCases || cfg.syncSalesforce) && !cfg.customerFacing) {
+		problems.push('SPAPI_MONITOR_CUSTOMER_FACING is off (admin-only) — no Salesforce records or cases will be written.');
+	}
 	if (cfg.createCases && cfg.dryRun) {
 		problems.push('SPAPI_MONITOR_CREATE_CASES is on but SPAPI_MONITOR_DRY_RUN is still true — no cases will be created.');
 	}

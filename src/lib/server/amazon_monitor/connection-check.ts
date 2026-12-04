@@ -15,8 +15,11 @@
  */
 import { sql } from '../db';
 import { logError, describeError } from '../error_log';
-import { refreshAccessToken, fetchMarketplaceParticipations } from '../spapi';
-import { canWriteSalesforce, spnDestinationFor } from './config';
+import { fetchMarketplaceParticipations } from '../spapi';
+import { canAffectCustomers, canWriteSalesforce, spnDestinationFor } from './config';
+import { changed, recordChanges } from './changes';
+import { lwaRefresh } from './tokens';
+import { timed, traceStep } from './trace';
 import {
 	authorizationRenewal,
 	classifyProbeError,
@@ -41,12 +44,14 @@ async function recordEvent(storeId: string, channel: 'spapi' | 'spn', event: Con
 	`;
 }
 
-async function probeSpapi(store: MonitoredStore): Promise<{ outcome: ProbeOutcome; accessToken: string | null; participations: unknown }> {
+async function probeSpapi(ctx: JobContext, store: MonitoredStore): Promise<{ outcome: ProbeOutcome; accessToken: string | null; participations: unknown }> {
 	try {
-		const tokens = await refreshAccessToken(store.refreshToken);
-		const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
-		await sql`UPDATE stores SET spapi_access_token = ${tokens.access_token}, spapi_access_token_expires_at = ${expiresAt} WHERE id = ${store.id}`;
-		const participations = await fetchMarketplaceParticipations(tokens.access_token);
+		const tokens = await lwaRefresh(store.refreshToken);
+		if (canAffectCustomers(ctx.cfg)) {
+			const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
+			await sql`UPDATE stores SET spapi_access_token = ${tokens.access_token}, spapi_access_token_expires_at = ${expiresAt} WHERE id = ${store.id}`;
+		}
+		const participations = await timed('getMarketplaceParticipations', 'GET', '/sellers/v1/marketplaceParticipations', () => fetchMarketplaceParticipations(tokens.access_token));
 		return { outcome: { kind: 'ok' }, accessToken: tokens.access_token, participations };
 	} catch (e) {
 		return { outcome: classifyProbeError(e), accessToken: null, participations: null };
@@ -95,13 +100,15 @@ async function checkSpn(ctx: JobContext, store: MonitoredStore, accessToken: str
 	return results;
 }
 
-async function checkStore(ctx: JobContext, store: MonitoredStore): Promise<void> {
+export async function checkStore(ctx: JobContext, store: MonitoredStore): Promise<void> {
 	const prev = await ensureHealthRow(store.id);
-	const { outcome, accessToken } = await probeSpapi(store);
+	const { outcome, accessToken } = await probeSpapi(ctx, store);
 	if (outcome.kind === 'config') throw new MonitorConfigError(outcome.message);
 
 	const t = nextSpapiHealth({ health: prev.spapi_health as SpapiHealth, failureCount: prev.spapi_failure_count }, outcome, ctx.cfg.lostAfterFailures);
 	ctx.bump(`spapi_${t.health}`);
+	traceStep('Connection', t.health === 'healthy' ? 'ok' : t.health === 'lost' ? 'error' : 'warn',
+		outcome.kind === 'ok' ? 'Amazon accepted the seller authorization and answered.' : `${t.health}: ${t.error ?? t.errorCode ?? 'unknown error'}`);
 	if (t.event) {
 		await recordEvent(store.id, 'spapi', t.event, prev.spapi_health, t.health, t.error);
 		ctx.bump(`event_${t.event}`);
@@ -124,6 +131,7 @@ async function checkStore(ctx: JobContext, store: MonitoredStore): Promise<void>
 	let spnHealth: SpnHealth = ctx.cfg.spn.enabled ? (prev.spn_health as SpnHealth) : 'disabled';
 	if (ctx.cfg.spn.enabled && accessToken) {
 		const subs = await checkSpn(ctx, store, accessToken);
+		for (const s of subs) traceStep('Notifications', s.status === 'active' ? 'ok' : 'warn', `${s.type}: ${s.status}`);
 		spnHealth = spnHealthFrom(subs.map((s) => s.status), true);
 		const ev = spnEvent(prev.spn_health as SpnHealth, spnHealth);
 		if (ev) {
@@ -131,6 +139,12 @@ async function checkStore(ctx: JobContext, store: MonitoredStore): Promise<void>
 			ctx.bump(`event_${ev}`);
 		}
 	}
+
+	if (!ctx.cfg.spn.enabled) traceStep('Notifications', 'info', 'Not checked: SPN_ENABLED is off.');
+	await recordChanges(store.id, [
+		...changed('connection', 'SP-API connection', prev.spapi_health, t.health),
+		...(ctx.cfg.spn.enabled ? changed('subscriptions', 'Notification subscriptions', prev.spn_health, spnHealth) : [])
+	]);
 
 	await sql`
 		UPDATE store_amazon_health
@@ -142,10 +156,11 @@ async function checkStore(ctx: JobContext, store: MonitoredStore): Promise<void>
 		WHERE store_id = ${store.id}
 	`;
 
-	// Reflect a definitive loss on the store itself (drives the "reconnect" UI) — outside dry run only.
-	if (t.health === 'lost' && !ctx.cfg.dryRun) {
+	// Reflect a definitive loss on the store itself (drives the customer's "reconnect" UI).
+	if (!canAffectCustomers(ctx.cfg)) return;
+	if (t.health === 'lost') {
 		await sql`UPDATE stores SET spapi_status = 'error', spapi_last_error = ${`Connection lost: ${t.error ?? t.errorCode ?? 'unknown'}`.slice(0, 1000)} WHERE id = ${store.id}`;
-	} else if (t.health === 'healthy' && store.spapiStatus === 'error' && !ctx.cfg.dryRun) {
+	} else if (t.health === 'healthy' && store.spapiStatus === 'error') {
 		await sql`UPDATE stores SET spapi_status = 'connected', spapi_last_error = NULL WHERE id = ${store.id}`;
 	}
 }
