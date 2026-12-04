@@ -13,7 +13,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { sql } from '../db';
 
-export type ApiScope = 'provision' | 'reset_password';
+/** `jobs` — the scheduler that triggers /api/jobs/* (Amazon monitoring); never give it to Salesforce. */
+export type ApiScope = 'provision' | 'reset_password' | 'jobs';
 
 export interface ApiKeyPrincipal {
 	id: string;

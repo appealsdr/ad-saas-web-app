@@ -38,6 +38,7 @@ import { createSession } from '$lib/server/auth/session';
 import { setSessionCookie } from '$lib/server/auth/cookie';
 import { updateSalesforceStore } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
+import { onStoreConnected } from '$lib/server/amazon_monitor';
 
 // Keys we DON'T want to persist (one-time secrets that should never sit at rest).
 const REDACTED_PARAMS = new Set(['spapi_oauth_code']);
@@ -180,6 +181,10 @@ export const GET: RequestHandler = async ({ url, request, cookies, getClientAddr
 			});
 		}
 	}
+
+	// ── 1c. Amazon monitor (no-op unless SPAPI_MONITOR_ENABLED): record the connection,
+	// subscribe SP-API Notifications, push status to Salesforce. Never throws; capped at 8s.
+	await onStoreConnected(stateRow.storeId);
 
 	// ── 2. Re-issue a session for the verified user ──
 	// The CSRF state row was created in /auth/spapi by an authenticated user,
