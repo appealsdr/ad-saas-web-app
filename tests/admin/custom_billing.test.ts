@@ -65,6 +65,7 @@ import { isSubscriptionContract } from '$lib/server/salesforce/contract-type';
 import { createBalanceIntent, type OwnedPayment } from '$lib/server/payments/balance';
 import { getAccountSubscription } from '$lib/server/subscription';
 import { handleSubscriptionEnded, handleSubscriptionUpdated } from '$lib/server/subscription_lifecycle';
+import { load as loadPaymentsPage } from '../../src/routes/(app)/payments/+page.server';
 import { applyCustomRenewal, getSubscriptionOffer, loadAccountCustomPlan, persistCustomSubscription, standardPlanBlock, startCustomSubscription } from '$lib/server/custom_billing';
 
 const d = describe.skipIf(!hasDb);
@@ -102,9 +103,9 @@ async function setup(type = 'Subscription') {
 	const account = await makeAccount({ sfdc: sfAccount });
 	const user = await makeUser({ accountId: account.id, role: 'owner' });
 	const contractId = sfId('810');
-	m.contracts.push({ Id: contractId, AccountId: sfAccount, Name: 'Advertisement', StartDate: '2026-01-01', EndDate: END, Contract_Type__c: type });
+	m.contracts.push({ Id: contractId, AccountId: sfAccount, Name: 'Advertisement', StartDate: '2026-01-01', EndDate: END, Contract_Type__c: type, CreatedDate: '2026-01-01T00:00:00.000+0000' });
 	const payment = (n: number, status: string): Row => {
-		const p = { Id: sfId('a0U'), Name: `PN-${n}`, Amount__c: 880, Status__c: status, Payment_Type__c: 'Recurring', Description__c: `Month ${n}`, Service_Contract__c: contractId, Contract_Line_Item__c: null, Stripe_Payment_Intent_Id__c: null, Case__c: '500CASE000000001' };
+		const p = { Id: sfId('a0U'), Name: `PN-${n}`, Amount__c: 880, Status__c: status, Payment_Type__c: 'Recurring', Description__c: `Month ${n}`, Service_Contract__c: contractId, Contract_Line_Item__c: null, Stripe_Payment_Intent_Id__c: null, Case__c: '500CASE000000001', CreatedDate: '2026-01-01T00:00:00.000+0000' };
 		m.payments.push(p);
 		return p;
 	};
@@ -129,6 +130,20 @@ describe('contract type', () => {
 		expect(await isSubscriptionContract('810AAAAAAAAAAAAAAA')).toBe(false);
 		m.typeError = new SalesforceApiError('down', 503);
 		await expect(isSubscriptionContract('810AAAAAAAAAAAAAAA')).rejects.toThrow('down');
+	});
+});
+
+d('payments page', () => {
+	const kinds = async (t: Setup) => {
+		const data = (await loadPaymentsPage({ locals: { user: t.buyer } } as never)) as { contracts: { id: string; kind: string }[]; payments: unknown[] };
+		expect(data.payments).toHaveLength(2);
+		return data.contracts.map((c) => c.kind);
+	};
+	it('labels a subscription contract that has not been started yet', async () => {
+		expect(await kinds(await setup())).toEqual(['subscription']);
+	});
+	it('leaves every other contract as it was', async () => {
+		expect(await kinds(await setup('Payment'))).toEqual(['service']);
 	});
 });
 

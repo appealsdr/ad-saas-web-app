@@ -4,7 +4,7 @@
  */
 import { sfdcQuery, SalesforceApiError } from './client';
 import { CONTRACT_TYPE_FIELD } from './contracts';
-import { isSalesforceId, soqlString } from './soql';
+import { isSalesforceId, soqlList, soqlString } from './soql';
 import { logError } from '../error_log';
 
 /**
@@ -28,4 +28,18 @@ export async function isSubscriptionContract(sfContractId: string): Promise<bool
 		}
 		throw e;
 	}
+}
+
+/** Which of these contracts are subscription contracts, for labelling lists. Throws when Salesforce cannot be asked. */
+export async function listSubscriptionContractIds(sfContractIds: string[]): Promise<Set<string>> {
+	const out = new Set<string>();
+	const valid = sfContractIds.filter(isSalesforceId);
+	for (let i = 0; i < valid.length; i += 150) {
+		const res = await sfdcQuery<{ Id: string }>(
+			`SELECT Id FROM ServiceContract WHERE Id IN (${soqlList(valid.slice(i, i + 150))}) AND ${CONTRACT_TYPE_FIELD} = 'Subscription'`,
+			{ paginate: true }
+		);
+		for (const r of res.records) out.add(r.Id);
+	}
+	return out;
 }
