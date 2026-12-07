@@ -25,6 +25,7 @@
 		{ label: 'Users', value: data.stats.users, to: '/users', ok: false },
 		{ label: 'Stores', value: data.stats.stores, to: '/stores', ok: false },
 		{ label: 'SP-API connected', value: data.stats.connectedStores, to: '/integrations', ok: true },
+		{ label: 'SPN access', value: data.stats.spnStores, to: '/stores', ok: true },
 		{ label: 'Contracts', value: data.stats.contracts, to: '/billing/contracts', ok: false }
 	];
 	let copied = false;

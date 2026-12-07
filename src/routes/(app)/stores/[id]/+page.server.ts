@@ -16,6 +16,7 @@
  *
  * SP-API reconnect is a plain link to /auth/spapi?store=<id>.
  */
+import { syncStoreAccessToSalesforce } from '$lib/server/salesforce/store-access';
 import { fail, redirect, error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
@@ -89,6 +90,8 @@ interface StoreRow {
 	spapi_connected_at: Date | null;
 	spapi_connected_seller_id: string | null;
 	spapi_last_error: string | null;
+	spn_access_granted: boolean | null;
+	spn_access_updated_at: Date | null;
 	point_of_contact_id: string | null;
 	active_service_contract_id: string | null;
 	created_at: Date;
@@ -306,6 +309,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			spapiConnectedAt: store.spapi_connected_at?.toISOString() ?? null,
 			spapiConnectedSellerId: store.spapi_connected_seller_id,
 			spapiLastError: store.spapi_last_error,
+			spnGranted: store.spn_access_granted === true,
+			spnGrantedAt: store.spn_access_granted ? (store.spn_access_updated_at?.toISOString() ?? null) : null,
 			pointOfContactId: store.point_of_contact_id,
 			createdAt: store.created_at.toISOString(),
 			updatedAt: store.updated_at.toISOString()
@@ -508,6 +513,7 @@ export const actions: Actions = {
 		}
 
 		await sql`UPDATE stores SET sfdc_store_id = ${result.sfdcStoreId} WHERE id = ${store.id}`;
+		await syncStoreAccessToSalesforce(store.id);
 		return { syncSuccess: 'Store synced to Salesforce.' };
 	},
 

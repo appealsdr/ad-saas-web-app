@@ -81,7 +81,7 @@
 				{#if data.stats.totalStores === 0}
 					Add your first store →
 				{:else}
-					{data.stats.connectedStores} connected via SP-API
+					{data.stats.connectedStores} connected via SP-API · {data.stats.spnStores} with SPN access
 				{/if}
 			</div>
 		</a>

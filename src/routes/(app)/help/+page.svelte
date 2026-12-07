@@ -136,6 +136,10 @@
 			click <strong>Reconnect</strong> to try again. Connecting Amazon lets us pull the information
 			we need to work your appeals faster.
 		</div>
+		<p>
+			<strong>SPN access</strong> (Amazon's Service Provider Network) is separate. On the store page, click
+			<strong>Connect SPN</strong>, follow the video in Seller Central, then confirm that access is granted.
+		</p>
 	</section>
 
 	<!-- Documents -->

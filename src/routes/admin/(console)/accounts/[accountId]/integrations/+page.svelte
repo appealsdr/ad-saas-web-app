@@ -94,8 +94,8 @@
 	</dl>
 	<h2 style="margin-top:16px">Stores</h2>
 	{#if data.stores.length === 0}<p class="adm-null">No stores.</p>{:else}
-		<table class="adm-table"><thead><tr><th scope="col">Store</th><th scope="col">Salesforce store</th><th scope="col">Persisted SP-API status</th><th scope="col">Last error</th></tr></thead>
-			<tbody>{#each data.stores as s}<tr><td>{s.name}</td><td class="adm-mono">{s.sfdc ?? 'not linked'}</td><td>{s.status}{#if s.connectedAt} · since {d(s.connectedAt)}{/if}</td><td>{s.lastError ?? '—'}</td></tr>{/each}</tbody></table>
+		<table class="adm-table"><thead><tr><th scope="col">Store</th><th scope="col">Salesforce store</th><th scope="col">Persisted SP-API status</th><th scope="col">Last error</th><th scope="col">SPN access</th></tr></thead>
+			<tbody>{#each data.stores as s}<tr><td>{s.name}</td><td class="adm-mono">{s.sfdc ?? 'not linked'}</td><td>{s.status}{#if s.connectedAt} · since {d(s.connectedAt)}{/if}</td><td>{s.lastError ?? '—'}</td><td>{s.spnGranted ? 'Granted' : 'Not granted'}</td></tr>{/each}</tbody></table>
 	{/if}
 </div>
 

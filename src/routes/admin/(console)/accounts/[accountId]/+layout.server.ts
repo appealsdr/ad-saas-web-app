@@ -10,7 +10,7 @@ export const load: LayoutServerLoad = async (event) => {
 	return {
 		account: { id: account.id, name: account.name, email: account.email, sfdcAccountId: account.sfdc_account_id },
 		sfState: sfState(account.sfdc_account_id, existing),
-		stats: { users: summary.users, stores: summary.stores, connectedStores: summary.connected_stores, contracts: summary.contracts },
+		stats: { users: summary.users, stores: summary.stores, connectedStores: summary.connected_stores, spnStores: summary.spn_stores, contracts: summary.contracts },
 		from,
 		backHref: `/admin/accounts${from ? '?' + from : ''}`
 	};

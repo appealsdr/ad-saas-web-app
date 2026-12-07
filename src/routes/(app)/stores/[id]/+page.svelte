@@ -130,7 +130,7 @@
 	$: healthFillPct = healthBadge === 'badge-green' ? 90 : healthBadge === 'badge-yellow' ? 55 : healthBadge === 'badge-red' ? 20 : 0;
 
 	// ── Store Details records (mockup: cards that open a records overlay) ──
-	type RecId = 'info' | 'poc' | 'spapi' | 'health';
+	type RecId = 'info' | 'poc' | 'spapi' | 'spn' | 'health';
 	let openRec: RecId | null = null;
 	const dash = (v: string | null | undefined) => (v && v.trim() ? v : '—');
 	$: marketplaceText = data.store.marketplaces?.split(';').join(', ') ?? '';
@@ -139,6 +139,7 @@
 		{ id: 'info' as RecId, name: 'Store Information', icon: '/icons/store.png', kind: data.store.sfdcStoreId ? 'Local store · mirrored to Salesforce Store__c' : 'Local store · not in Salesforce yet', desc: `${dash(data.store.businessName)} · ${dash(data.store.country)}` },
 		{ id: 'poc' as RecId, name: 'Point of Contact', icon: '/icons/account.png', kind: 'Store contact', desc: pocText },
 		{ id: 'spapi' as RecId, name: 'SP-API Connection', icon: '/icons/guidance.png', kind: 'Amazon Selling Partner API', desc: spapiLabel(data.store.spapiStatus) + (data.store.spapiConnectedSellerId ? ` · Selling Partner ID ${data.store.spapiConnectedSellerId}` : '') },
+		{ id: 'spn' as RecId, name: 'SPN Access', icon: '/icons/guidance.png', kind: 'Amazon Service Provider Network', desc: data.store.spnGranted ? 'Access granted' : 'Not granted' },
 		{ id: 'health' as RecId, name: 'Store Health', icon: '/icons/case.png', kind: 'From Salesforce Store__c', desc: `${healthLabel} · ${openCount} open case${openCount === 1 ? '' : 's'} on this store` }
 	];
 	$: currentRec = storeRecords.find((r) => r.id === openRec) ?? null;
@@ -182,6 +183,9 @@
 	{/if}
 	<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
 		{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
+	</a>
+	<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`}>
+		{data.store.spnGranted ? 'SPN access' : 'Connect SPN'}
 	</a>
 </Topbar>
 
@@ -253,6 +257,7 @@
 			<div class="hero-title">
 				<h1>{data.store.name}</h1>
 				<span class={`badge ${spapiBadgeClass(data.store.spapiStatus)}`}>SP-API · {spapiLabel(data.store.spapiStatus)}</span>
+				<span class={`badge ${data.store.spnGranted ? 'badge-green' : 'badge-grey'}`}>SPN · {data.store.spnGranted ? 'Access granted' : 'Not granted'}</span>
 				<span class={`badge ${healthBadge}`}>Health · {healthLabel}</span>
 			</div>
 			<div class="hero-sub">
@@ -482,6 +487,8 @@
 							<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
 								{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
 							</a>
+						{:else if currentRec.id === 'spn'}
+							<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`}>{data.store.spnGranted ? 'Manage SPN access' : 'Connect SPN'}</a>
 						{/if}
 					</div>
 				</div>
@@ -527,6 +534,11 @@
 						{#if data.store.spapiLastError}
 							<div class="full"><span>Last error</span><strong class="error-text">{data.store.spapiLastError}</strong></div>
 						{/if}
+					</div>
+				{:else if currentRec.id === 'spn'}
+					<div class="ov-fields">
+						<div><span>Status</span><strong><span class={`badge ${data.store.spnGranted ? 'badge-green' : 'badge-grey'}`}>{data.store.spnGranted ? 'Access granted' : 'Not granted'}</span></strong></div>
+						<div><span>Confirmed at</span><strong>{fmtDateTime(data.store.spnGrantedAt)}</strong></div>
 					</div>
 				{:else if currentRec.id === 'health'}
 					<div class="health-bar" style="height:10px;margin-bottom:16px">

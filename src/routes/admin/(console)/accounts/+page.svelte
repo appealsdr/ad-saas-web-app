@@ -35,6 +35,13 @@
 				{/each}
 			</select>
 		</label>
+		<label>SPN access
+			<select name="spn">
+				{#each [['', 'Any'], ['granted', 'Granted'], ['not_granted', 'Not granted']] as [v, l]}
+					<option value={v} selected={data.query.spn === v}>{l}</option>
+				{/each}
+			</select>
+		</label>
 		<label>Sort
 			<select name="sort">
 				{#each [['created', 'Created'], ['name', 'Name'], ['users', 'Users'], ['stores', 'Stores'], ['activity', 'Last activity']] as [v, l]}
@@ -67,7 +74,7 @@
 				<thead>
 					<tr>
 						<th scope="col">Name</th><th scope="col">Local ID</th><th scope="col">Owner / contact</th>
-						<th scope="col">Users</th><th scope="col">Stores</th><th scope="col">SP-API (saved)</th><th scope="col">Onboarding</th>
+						<th scope="col">Users</th><th scope="col">Stores</th><th scope="col">SP-API (saved)</th><th scope="col">SPN access</th><th scope="col">Onboarding</th>
 						<th scope="col">Salesforce account</th><th scope="col">Last activity</th><th scope="col">Created</th><th scope="col"><span class="adm-sr">Actions</span></th>
 					</tr>
 				</thead>
@@ -90,6 +97,11 @@
 									{:else}<span class="pill off">Not connected</span>{/if}
 									{#if a.spapi_error_count > 0}<span class="pill err">{a.spapi_error_count} in error</span>{/if}
 								{/if}
+							</td>
+							<td class="spapi">
+								{#if a.store_count === 0}<span class="adm-muted">No stores</span>
+								{:else if a.spn_granted_count > 0}<span class="pill on">Granted {a.spn_granted_count} of {a.store_count}</span>
+								{:else}<span class="pill off">Not granted</span>{/if}
 							</td>
 							<td>{a.onboarding_completed ? 'Complete' : 'Incomplete'}</td>
 							<td class="adm-mono">{a.sfdc_account_id ?? '—'}</td>

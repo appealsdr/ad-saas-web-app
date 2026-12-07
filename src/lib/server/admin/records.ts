@@ -75,7 +75,9 @@ export const SPEC: Record<RecordKind, Group[]> = {
 		{ title: 'Amazon connection (persisted state)', fields: [
 			{ key: 'spapi_status', label: 'SP-API status', own: 'local' },
 			{ key: 'spapi_connected_at', label: 'Connected at', own: 'local' },
-			{ key: 'spapi_last_error', label: 'Last error', own: 'local' }
+			{ key: 'spapi_last_error', label: 'Last error', own: 'local' },
+			{ key: 'spn_access_granted', label: 'SPN access granted', own: 'local' },
+			{ key: 'spn_access_updated_at', label: 'SPN access updated at', own: 'local' }
 		] },
 		{ title: 'IDs & system', fields: [
 			{ key: 'id', label: 'Local ID', own: 'local', mono: true },

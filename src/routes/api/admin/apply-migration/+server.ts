@@ -39,7 +39,8 @@ const MIGRATION_ALLOWLIST = [
 	'044_stripe_payment_records.sql',
 	'045_stripe_payment_import.sql',
 	'046_files_download_permission.sql',
-	'047_custom_subscription_requests.sql'
+	'047_custom_subscription_requests.sql',
+	'050_stores_spn_access.sql'
 ];
 
 function safeEqual(a: string, b: string): boolean {
