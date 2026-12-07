@@ -29,6 +29,7 @@
  *      (older strict-cookie sessions, third-party-cookie blockers, etc.).
  *   6. 303 → /auth/spapi/connected/<storeId> confirmation page.
  */
+import { syncStoreAccessToSalesforce } from '$lib/server/salesforce/store-access';
 import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { sql } from '$lib/server/db';
@@ -76,6 +77,7 @@ export const GET: RequestHandler = async ({ url, request, cookies, getClientAddr
 			    spapi_callback_params = ${sql.json(callbackParams)}
 			WHERE id = ${stateRow.storeId}
 		`;
+		await syncStoreAccessToSalesforce(stateRow.storeId);
 		throw redirect(303, `/stores/${stateRow.storeId}?spapi=denied`);
 	}
 
@@ -123,6 +125,7 @@ export const GET: RequestHandler = async ({ url, request, cookies, getClientAddr
 			    spapi_callback_params = ${sql.json(callbackParams)}
 			WHERE id = ${stateRow.storeId}
 		`;
+		await syncStoreAccessToSalesforce(stateRow.storeId);
 		throw redirect(303, `/stores/${stateRow.storeId}?spapi=error`);
 	}
 
@@ -181,6 +184,8 @@ export const GET: RequestHandler = async ({ url, request, cookies, getClientAddr
 			});
 		}
 	}
+
+	await syncStoreAccessToSalesforce(stateRow.storeId);
 
 	// ── 1c. Amazon monitor (no-op unless SPAPI_MONITOR_ENABLED): record the connection,
 	// subscribe SP-API Notifications, push status to Salesforce. Never throws; capped at 8s.

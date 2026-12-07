@@ -12,6 +12,7 @@
  * Modeled after the amazon-spapi-auth-poc/auth.js in the same repo — same
  * flow, ported to fetch + Postgres.
  */
+import { syncStoreAccessToSalesforce } from './salesforce/store-access';
 import { randomBytes } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { sql } from './db';
@@ -170,9 +171,10 @@ export async function getStoreAccessToken(storeId: string): Promise<string | nul
 			spapi_refresh_token: string | null;
 			spapi_access_token: string | null;
 			spapi_access_token_expires_at: Date | null;
+			spapi_status: string;
 		}[]
 	>`
-		SELECT spapi_refresh_token, spapi_access_token, spapi_access_token_expires_at
+		SELECT spapi_refresh_token, spapi_access_token, spapi_access_token_expires_at, spapi_status
 		FROM stores WHERE id = ${storeId} LIMIT 1
 	`;
 	if (!row?.spapi_refresh_token) return null;
@@ -193,6 +195,7 @@ export async function getStoreAccessToken(storeId: string): Promise<string | nul
 		    spapi_last_error = NULL
 		WHERE id = ${storeId}
 	`;
+	if (row.spapi_status !== 'connected') await syncStoreAccessToSalesforce(storeId);
 	return tokens.access_token;
 }
 

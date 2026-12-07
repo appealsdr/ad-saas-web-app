@@ -57,6 +57,7 @@ interface StoreRow {
 	marketplaces: string | null;
 	sfdc_store_id: string | null;
 	spapi_status: string;
+	spn_access_granted: boolean | null;
 }
 
 function isResolved(status: string): boolean {
@@ -101,7 +102,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const stores = user?.account_id
 		? await sql<StoreRow[]>`
-				SELECT id, name, marketplaces, sfdc_store_id, spapi_status
+				SELECT id, name, marketplaces, sfdc_store_id, spapi_status, spn_access_granted
 				FROM stores WHERE account_id = ${user.account_id}
 				ORDER BY created_at DESC
 			`
@@ -255,6 +256,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const stats = {
 		totalStores: stores.length,
 		connectedStores: stores.filter((s) => s.spapi_status === 'connected').length,
+		spnStores: stores.filter((s) => s.spn_access_granted === true).length,
 		totalCases: cases.length,
 		openCases: cases.filter((c) => isOpen(c.Status)).length,
 		inProgressCases: cases.filter((c) => isInProgress(c.Status)).length,

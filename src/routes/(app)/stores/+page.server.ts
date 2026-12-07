@@ -33,6 +33,7 @@ interface StoreRow {
 	spapi_status: string;
 	spapi_connected_at: Date | null;
 	spapi_last_error: string | null;
+	spn_access_granted: boolean | null;
 	point_of_contact_id: string | null;
 	created_at: Date;
 	plan_kind: string | null;
@@ -51,7 +52,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const stores = await sql<StoreRow[]>`
 		SELECT s.id, s.name, s.marketplaces, s.seller_id, s.country,
-		       s.sfdc_store_id, s.spapi_status, s.spapi_connected_at, s.spapi_last_error,
+		       s.sfdc_store_id, s.spapi_status, s.spapi_connected_at, s.spapi_last_error, s.spn_access_granted,
 		       s.point_of_contact_id, s.created_at,
 		       sc.kind AS plan_kind, sc.end_date AS plan_end_date, (sc.cancel_requested_at IS NOT NULL) AS plan_cancelling,
 		       scli.product_name AS plan_name
@@ -104,6 +105,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 				spapiStatus: s.spapi_status as 'connected' | 'disconnected' | 'error',
 				spapiConnectedAt: s.spapi_connected_at?.toISOString() ?? null,
 				spapiLastError: s.spapi_last_error,
+				spnGranted: s.spn_access_granted === true,
 				createdAt: s.created_at.toISOString(),
 				openIssues: s.sfdc_store_id ? (openCasesByStore.get(s.sfdc_store_id) ?? 0) : 0,
 				plan: s.plan_kind

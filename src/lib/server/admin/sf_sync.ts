@@ -21,6 +21,7 @@ import {
 	splitFullName
 } from '../salesforce/sync';
 import { createSalesforceStore, updateSalesforceStore } from '../salesforce/stores';
+import { syncStoreAccessToSalesforce } from '../salesforce/store-access';
 import { createServiceContractWithLines, populateContract, recurringMonthDescription, addMonthsClamped, contractTypeFor, CONTRACT_TYPE_FIELD, type ServiceContractInput } from '../salesforce/contracts';
 import { updateSalesforceAccount, updateSalesforceContact } from '../salesforce/records';
 import { logError } from '../error_log';
@@ -274,6 +275,7 @@ async function resyncStore(accountId: string, storeId: string, mode: SyncMode): 
 	if (mode === 'update') {
 		const r = await updateSalesforceStore(s.sfdc_store_id!, fields, ctx);
 		if (!r.ok) throw new ActionError(r.error, 502);
+		await syncStoreAccessToSalesforce(s.id);
 		return 'Store already in Salesforce — current values pushed.';
 	}
 	if (sfState(a?.sfdc_account_id, accountPresent) !== 'synced') {
@@ -282,6 +284,7 @@ async function resyncStore(accountId: string, storeId: string, mode: SyncMode): 
 	const res = await createSalesforceStore(fields, ctx);
 	if (!res.ok) throw new ActionError(res.error, 502);
 	await sql`UPDATE stores SET sfdc_store_id = ${res.sfdcStoreId} WHERE id = ${s.id}`;
+	await syncStoreAccessToSalesforce(s.id);
 	return s.sfdc_store_id ? 'Store was missing in Salesforce — recreated and relinked.' : 'Store created in Salesforce.';
 }
 
