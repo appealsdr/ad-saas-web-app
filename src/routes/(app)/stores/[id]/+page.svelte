@@ -184,7 +184,7 @@
 	<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
 		{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
 	</a>
-	<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`}>
+	<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`} target="_blank" rel="noopener">
 		{data.store.spnGranted ? 'SPN access' : 'Connect SPN'}
 	</a>
 </Topbar>
@@ -488,7 +488,7 @@
 								{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
 							</a>
 						{:else if currentRec.id === 'spn'}
-							<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`}>{data.store.spnGranted ? 'Manage SPN access' : 'Connect SPN'}</a>
+							<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`} target="_blank" rel="noopener">{data.store.spnGranted ? 'Manage SPN access' : 'Connect SPN'}</a>
 						{/if}
 					</div>
 				</div>
