@@ -6,7 +6,7 @@
 	import NotificationPopup from '$components/layout/NotificationPopup.svelte';
 	import { NOTIFICATION_INTERVAL_MS, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
 	import { onNotificationsArrived, refreshNotifications } from '$lib/stores/notifications';
-	import { initDesktopNotifications, showDesktopNotifications, syncDesktopStatus } from '$lib/notifications/desktop';
+	import { initDesktopNotifications, isUserWatching, showDesktopNotifications, syncDesktopStatus } from '$lib/notifications/desktop';
 
 	$: if (typeof window !== 'undefined') initDesktopNotifications($page.data.user?.id ?? null);
 
@@ -14,7 +14,7 @@
 	onMount(() => {
 		const refresh = () => void refreshNotifications();
 		const stopArrivals = onNotificationsArrived((items) =>
-			showDesktopNotifications(items, { isHidden: document.hidden, onOpen: (href) => void goto(href) })
+			showDesktopNotifications(items, { isAway: !isUserWatching(document), onOpen: (href) => void goto(href) })
 		);
 		refresh();
 		// With desktop notifications on, keep checking while the tab is hidden.
