@@ -9,7 +9,7 @@
  * An empty `videoPath` shows a placeholder. Everything in static/ is public: anyone with the link can watch it.
  */
 export const SPN_CONFIG: { videoPath: string; sellerCentralUrl: string } = {
-	videoPath: '',
+	videoPath: '/videos/spn/spn-connection-training.mp4',
 	/** Default for the "Open Amazon Seller Central" link; the SPN_SELLER_CENTRAL_URL app variable overrides it. */
 	sellerCentralUrl: 'https://sellercentral.amazon.com/'
 };
