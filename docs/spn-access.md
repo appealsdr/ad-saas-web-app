@@ -31,13 +31,17 @@ values set by hand in Salesforce are kept.
 
 ## Video and link
 
-Both are set in `src/lib/spn-config.ts`; there are no environment variables.
+The video is set in `src/lib/spn-config.ts`:
 
 1. Put the video (`.mp4` or `.webm`) in `static/videos/spn/`. `static/videos/` holds one subfolder per page.
 2. Set `videoPath` to `/videos/spn/<file name>`. Empty shows a placeholder.
 3. Commit both and deploy.
 
-`sellerCentralUrl` is where "Open Amazon Seller Central" goes. The video is public to anyone who has its link,
+"Open Amazon Seller Central" goes to the `SPN_SELLER_CENTRAL_URL` app variable (a plain App Runner environment
+variable, not a secret). It must start with `https://`; when it is missing or does not, the default
+`sellerCentralUrl` in `src/lib/spn-config.ts` is used.
+
+The video is public to anyone who has its link,
 and it is stored in git, where GitHub rejects files over 100 MB.
 
 ## Deploy

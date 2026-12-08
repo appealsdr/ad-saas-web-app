@@ -4,9 +4,16 @@
  */
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { env } from '$env/dynamic/private';
 import { sql } from '$lib/server/db';
 import { syncStoreAccessToSalesforce } from '$lib/server/salesforce/store-access';
 import { SPN_CONFIG } from '$lib/spn-config';
+
+/** SPN_SELLER_CENTRAL_URL when it is an https link, otherwise the default. */
+function sellerCentralUrl() {
+	const url = env.SPN_SELLER_CENTRAL_URL?.trim();
+	return url?.startsWith('https://') ? url : SPN_CONFIG.sellerCentralUrl;
+}
 
 /** The store, only when it belongs to the signed-in user's account. */
 async function ownedStore(storeId: string, userId: string) {
@@ -29,7 +36,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		grantedAt: store.spn_access_granted ? (store.spn_access_updated_at?.toISOString() ?? null) : null,
 		grantedBy: store.spn_access_granted ? store.confirmed_by : null,
 		videoPath: SPN_CONFIG.videoPath,
-		sellerUrl: SPN_CONFIG.sellerCentralUrl
+		sellerUrl: sellerCentralUrl()
 	};
 };
 
