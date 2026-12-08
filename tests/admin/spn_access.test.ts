@@ -45,6 +45,18 @@ describe.skipIf(!hasDb)('SPN access on a store', () => {
 	};
 	const row = async (t: T) => (await sql<any[]>`SELECT * FROM stores WHERE id = ${t.storeId}`)[0];
 
+	it('takes the Seller Central link from SPN_SELLER_CENTRAL_URL when it is an https link', async () => {
+		const t = await setup();
+		const link = async (value: string) => {
+			vi.stubEnv('SPN_SELLER_CENTRAL_URL', value);
+			return ((await load(event(t))) as { sellerUrl: string }).sellerUrl;
+		};
+		expect(await link(' https://sellercentral.amazon.com/spn ')).toBe('https://sellercentral.amazon.com/spn');
+		expect(await link('')).toBe(SPN_CONFIG.sellerCentralUrl);
+		expect(await link('javascript:alert(1)')).toBe(SPN_CONFIG.sellerCentralUrl);
+		vi.unstubAllEnvs();
+	});
+
 	it('is recorded only once the client confirms, and sent to Salesforce', async () => {
 		const t = await setup();
 		expect(await load(event(t))).toMatchObject({ granted: false, videoPath: SPN_CONFIG.videoPath });
