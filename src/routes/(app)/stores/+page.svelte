@@ -128,7 +128,7 @@
 						<div class="store-row-hdr">
 							<a class="store-name" href={`/stores/${s.id}`}>{s.name}</a>
 							<Badge variant={statusVariant(s.spapiStatus)}>{statusLabel(s.spapiStatus)}</Badge>
-							<a href={`/stores/${s.id}/spn`} title={s.spnGranted ? 'Manage SPN access' : 'Connect SPN'}>
+							<a href={`/stores/${s.id}/spn`} target="_blank" rel="noopener" title={s.spnGranted ? 'Manage SPN access' : 'Connect SPN'}>
 								<Badge variant={s.spnGranted ? 'green' : 'grey'}>{s.spnGranted ? 'SPN access granted' : 'Connect SPN'}</Badge>
 							</a>
 						</div>
