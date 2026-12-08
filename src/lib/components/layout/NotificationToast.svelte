@@ -1,7 +1,8 @@
 <script lang="ts">
-	/** One toast. It leaves on its own after a few seconds, unless the pointer or focus is on it. */
+	/** One toast. It leaves after a few seconds of being watched, unless the pointer or focus is on it. */
 	import { onMount, onDestroy } from 'svelte';
 	import { dismissNotificationPopup, type NotificationItem } from '$lib/stores/notifications';
+	import { isUserWatching } from '$lib/notifications/desktop';
 
 	export let item: NotificationItem;
 
@@ -12,11 +13,15 @@
 	const pause = () => clearTimeout(timer);
 	function resume() {
 		pause();
-		timer = setTimeout(dismiss, VISIBLE_MS);
+		// While the user is elsewhere it stays, so it is there when they come back.
+		if (isUserWatching(document)) timer = setTimeout(dismiss, VISIBLE_MS);
 	}
 	onMount(resume);
 	onDestroy(pause);
 </script>
+
+<svelte:window on:focus={resume} on:blur={pause} />
+<svelte:document on:visibilitychange={resume} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="notif-toast" on:mouseenter={pause} on:mouseleave={resume} on:focusin={pause} on:focusout={resume}>
