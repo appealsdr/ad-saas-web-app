@@ -79,6 +79,12 @@ export async function enableDesktopNotifications(): Promise<void> {
 	syncDesktopStatus();
 }
 
+/** For checking the computer's own settings. False when notifications are not on or cannot be created. */
+export function sendTestNotification(): boolean {
+	if (syncDesktopStatus() !== 'on') return false;
+	return show('Test notification', { body: 'Desktop alerts from Appeals Doctor work.', tag: `desktop-notifications-test-${Date.now()}` }) !== null;
+}
+
 export function disableDesktopNotifications(): void {
 	writeSwitch(false);
 	syncDesktopStatus();

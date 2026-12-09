@@ -69,6 +69,13 @@ describe('desktop notifications', () => {
 		await mod.enableDesktopNotifications();
 		expect(arrive(false)).toEqual([]);
 	});
+	it('sends a test notification only while on', async () => {
+		FakeNotification.shown = [];
+		expect(mod.sendTestNotification()).toBe(false);
+		await mod.enableDesktopNotifications();
+		expect(mod.sendTestNotification()).toBe(true);
+		expect(FakeNotification.shown.at(-1)?.title).toBe('Test notification');
+	});
 	it('can be turned off again', async () => {
 		await mod.enableDesktopNotifications();
 		mod.disableDesktopNotifications();
@@ -103,6 +110,16 @@ describe('whether the user is watching', () => {
 		expect(watching('visible', true)).toBe(true);
 		expect(watching('visible', false)).toBe(false); // behind another app or on a second screen
 		expect(watching('hidden', false)).toBe(false);
+	});
+});
+
+describe('setup help', () => {
+	it('opens the guide that matches the browser and computer', async () => {
+		const { detectPlatform } = await import('../../src/lib/notifications/help');
+		const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ';
+		expect(detectPlatform(`${mac}Version/18.0 Safari/605.1.15`)).toBe('safari-mac');
+		expect(detectPlatform(`${mac}Chrome/140.0 Safari/537.36`)).toBe('chrome-mac');
+		expect(detectPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0 Safari/537.36')).toBe('chrome-windows');
 	});
 });
 
