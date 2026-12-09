@@ -31,7 +31,7 @@ describe('standard views', () => {
 });
 
 describe('filters', () => {
-	const f = (recordTypes: string[], statuses: never[] = []) => ({ recordTypes, statuses });
+	const f = (recordTypes: string[], statuses: never[] = [], sfStatuses: string[] = []) => ({ recordTypes, statuses, sfStatuses });
 	it('matches record types ignoring case, and never matches cases without one', () => {
 		expect(matchesFilters(c('Open', 'Suspension'), f(['suspension']))).toBe(true);
 		expect(matchesFilters(c('Open', 'Appeal'), f(['Suspension']))).toBe(false);
@@ -40,16 +40,29 @@ describe('filters', () => {
 	});
 	it('combines record type, status and search', () => {
 		const rows = [c('Open', 'A', { CaseNumber: '10' }), c('Closed', 'A', { CaseNumber: '11' }), c('Open', 'B', { CaseNumber: '12', Subject: 'zebra' })];
-		expect(applyFilters(rows, { recordTypes: ['A'], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'] }, '').map((r: any) => r.CaseNumber)).toEqual(['10']);
-		expect(applyFilters(rows, { recordTypes: [], statuses: [] }, 'zebra').map((r: any) => r.CaseNumber)).toEqual(['12']);
+		expect(applyFilters(rows, { recordTypes: ['A'], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'], sfStatuses: [] }, '').map((r: any) => r.CaseNumber)).toEqual(['10']);
+		expect(applyFilters(rows, f([]), 'zebra').map((r: any) => r.CaseNumber)).toEqual(['12']);
+	});
+	it('detailed status matches the exact Salesforce status only, ignoring case and spaces', () => {
+		const rows = [c('Draft', 'A', { CaseNumber: '1' }), c('New', 'A', { CaseNumber: '2' }), c('Assigned', 'B', { CaseNumber: '3' }), c('Closed - No Resolution', 'A', { CaseNumber: '4' })];
+		const numbers = (filters: ReturnType<typeof f>) => applyFilters(rows, filters, '').map((r: any) => r.CaseNumber);
+		expect(numbers(f([], [], ['Draft']))).toEqual(['1']);
+		expect(numbers(f([], [], ['draft ', 'ASSIGNED']))).toEqual(['1', '3']);
+		expect(numbers(f(['A'], [], ['Draft', 'Assigned']))).toEqual(['1']);
+		// It narrows the status groups; it doesn't widen them.
+		expect(numbers(f([], ['closed'] as never[], ['Draft']))).toEqual([]);
+		expect(numbers(f([], ['closed'] as never[], ['Closed - No Resolution']))).toEqual(['4']);
 	});
 	it('lists record types once, sorted, including ones a view already names', () => {
 		expect(recordTypeOptions([c('Open', 'b'), c('Open', 'A'), c('Open', 'a '), c('Open', null)], ['C'])).toEqual(['A', 'b', 'C']);
 	});
 	it('counts statuses without applying the status filter', () => {
 		const rows = [c('New'), c('Waiting on Client'), c('Waiting on Amazon'), c('Resolved - Tech'), c('Closed', 'Other')];
-		const counts = countByStatusGroup(rows, { recordTypes: ['Suspension'], statuses: ['closed'] }, '');
+		const counts = countByStatusGroup(rows, { recordTypes: ['Suspension'], statuses: ['closed'], sfStatuses: [] }, '');
 		expect(counts).toEqual({ open: 1, in_progress: 0, waiting_client: 1, waiting_amazon: 1, closed: 1 });
+		// The detailed status still applies to the counts.
+		const exact = countByStatusGroup(rows, { recordTypes: [], statuses: [], sfStatuses: ['Waiting on Amazon'] }, '');
+		expect(exact).toEqual({ open: 0, in_progress: 0, waiting_client: 0, waiting_amazon: 1, closed: 0 });
 	});
 });
 
@@ -62,7 +75,7 @@ describe('status chips', () => {
 	});
 	it('selects a chip only when the filter is narrower than the view', () => {
 		expect(selectedStatuses(open, effectiveFilters(open, {}))).toEqual([]);
-		expect(selectedStatuses(open, { recordTypes: [], statuses: ['waiting_amazon'] })).toEqual(['waiting_amazon']);
+		expect(selectedStatuses(open, { recordTypes: [], statuses: ['waiting_amazon'], sfStatuses: [] })).toEqual(['waiting_amazon']);
 	});
 	it('narrows on click, widens on the second click, and resets when all are chosen', () => {
 		const none = effectiveFilters(open, {});
@@ -84,6 +97,14 @@ describe('draft', () => {
 		expect(normalizeDraft(open, { statuses: ['waiting_client'], recordTypes: [] })).toEqual({ statuses: ['waiting_client'] });
 		expect(isDraftModified(open, {})).toBe(false);
 		expect(isDraftModified(open, { recordTypes: ['X'] })).toBe(true);
+		expect(normalizeDraft(open, { sfStatuses: [] })).toEqual({});
+		expect(normalizeDraft(open, { sfStatuses: ['Draft'] })).toEqual({ sfStatuses: ['Draft'] });
+		expect(isDraftModified(open, { sfStatuses: ['Draft'] })).toBe(true);
+		expect(effectiveFilters(open, { sfStatuses: ['New'] }).sfStatuses).toEqual(['New']);
+	});
+	it('reads the detailed status from sfstatus=, in the table\'s spelling', () => {
+		expect(parseDraft(new URLSearchParams('sfstatus=waiting%20on%20amazon|Draft|Draft'))).toEqual({ sfStatuses: ['Draft', 'Waiting on Amazon'] });
+		expect(parseDraft(new URLSearchParams('sfstatus=Archived'))).toEqual({ sfStatuses: ['Archived'] });
 	});
 	it('reads status and types from the URL, ignoring junk and the legacy "all"', () => {
 		expect(parseDraft(new URLSearchParams('status=waiting_amazon,bogus&types=A|B'))).toEqual({ statuses: ['waiting_amazon'], recordTypes: ['A', 'B'] });
@@ -96,7 +117,7 @@ describe('draft', () => {
 });
 
 describe('view resolution', () => {
-	const custom: CaseView = { id: 'abc', name: 'Mine', kind: 'personal', recordTypes: [], statuses: [], columns: ['number'], layout: 'table', editable: true };
+	const custom: CaseView = { id: 'abc', name: 'Mine', kind: 'personal', recordTypes: [], statuses: [], sfStatuses: [], columns: ['number'], layout: 'table', editable: true };
 	const views = allViews([custom]);
 	const id = (q: string) => resolveViewId(views, new URLSearchParams(q));
 	it('defaults to Open, honours v, and ignores unknown ids', () => {
@@ -119,7 +140,11 @@ describe('parseCaseViewInput', () => {
 	const ok = { name: '  Suspensions  ', scope: 'shared', recordTypes: ['A', 'A', ' B '], statuses: ['closed', 'waiting_client', 'open'], columns: ['store', 'subject'], layout: 'split' };
 	it('normalises: trims, de-duplicates, orders statuses and columns, always keeps Case #', () => {
 		const r = parseCaseViewInput(ok);
-		expect(r).toEqual({ ok: true, value: { name: 'Suspensions', scope: 'shared', recordTypes: ['A', 'B'], statuses: ['open', 'waiting_client', 'closed'], columns: ['number', 'subject', 'store'], layout: 'split' } });
+		expect(r).toEqual({ ok: true, value: { name: 'Suspensions', scope: 'shared', recordTypes: ['A', 'B'], statuses: ['open', 'waiting_client', 'closed'], sfStatuses: [], columns: ['number', 'subject', 'store'], layout: 'split' } });
+	});
+	it('keeps detailed statuses in the table\'s spelling and order, unlisted ones after', () => {
+		const r = parseCaseViewInput({ ...ok, sfStatuses: ['closed', ' waiting on amazon ', 'Archived', 'Draft', 'draft'] });
+		expect(r.ok && r.value.sfStatuses).toEqual(['Draft', 'Waiting on Amazon', 'Closed', 'Archived']);
 	});
 	it('accepts the old status ids a saved view may still send', () => {
 		const r = parseCaseViewInput({ ...ok, statuses: ['waiting', 'resolved'] });
@@ -131,6 +156,8 @@ describe('parseCaseViewInput', () => {
 		[{ ...ok, scope: 'world' }, 'who can see'],
 		[{ ...ok, layout: 'grid' }, 'layout'],
 		[{ ...ok, statuses: ['bogus'] }, 'statuses'],
+		[{ ...ok, sfStatuses: 'Draft' }, 'detailed statuses'],
+		[{ ...ok, sfStatuses: ['a|b'] }, 'detailed statuses'],
 		[{ ...ok, columns: ['password'] }, 'columns'],
 		[{ ...ok, recordTypes: 'A' }, 'services'],
 		[{ ...ok, recordTypes: ['a|b'] }, 'services'],

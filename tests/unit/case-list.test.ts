@@ -95,6 +95,9 @@ describe('URL state and view preference', () => {
 		expect(caseListHref({ view: 'table', draft: { recordTypes: ['Appeal', 'Suspension'] }, query: '', caseId: '500A' })).toBe(
 			'/issues?view=table&types=Appeal%7CSuspension&case=500A'
 		);
+		expect(caseListHref({ view: 'table', draft: { sfStatuses: ['Draft', 'Waiting on Amazon'] }, query: '' })).toBe(
+			'/issues?view=table&sfstatus=Draft%7CWaiting+on+Amazon'
+		);
 		expect(caseListHref({ view: 'split', query: '', caseId: null })).toBe('/issues?view=split');
 	});
 	it('only links cases whose store is local', () => {

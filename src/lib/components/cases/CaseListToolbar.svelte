@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Cases header bar, shared by both layouts: view tabs (standard + saved), search, Service filter,
-	 * status chips, layout switch and counts.
+	 * Cases header bar, shared by both layouts: view tabs (standard + saved), search, Service and
+	 * Detailed status (exact Salesforce status) filters, status chips, layout switch and counts.
 	 */
 	import type { CaseViewMode } from '$lib/cases/case-list';
 	import {
@@ -12,15 +12,18 @@
 		type CaseViewFilters,
 		type StatusGroup
 	} from '$lib/cases/case-views';
-	import { emptyGroupCounts } from '$lib/cases/case-status';
+	import { emptyGroupCounts, type ExactStatusOption } from '$lib/cases/case-status';
+	import CaseExactStatusFilter from './CaseExactStatusFilter.svelte';
 	import CaseServiceFilter from './CaseServiceFilter.svelte';
 
 	export let views: CaseView[] = [];
 	export let activeView: CaseView;
 	/** Cases per view id (no search applied). */
 	export let viewCounts: Record<string, number> = {};
-	export let filters: CaseViewFilters = { recordTypes: [], statuses: [] };
+	export let filters: CaseViewFilters = { recordTypes: [], statuses: [], sfStatuses: [] };
 	export let serviceOptions: string[] = [];
+	/** Exact Salesforce statuses on offer, under their badge. */
+	export let exactStatusOptions: ExactStatusOption[] = [];
 	export let statusCounts: Record<StatusGroup, number> = emptyGroupCounts();
 
 	export let query = '';
@@ -37,6 +40,7 @@
 	export let onToggleStatus: (group: StatusGroup) => void = () => {};
 	export let onClearStatus: () => void = () => {};
 	export let onServices: (types: string[]) => void = () => {};
+	export let onExactStatuses: (statuses: string[]) => void = () => {};
 
 	const LAYOUTS: { id: CaseViewMode; label: string }[] = [
 		{ id: 'table', label: 'Table' },
@@ -90,6 +94,7 @@
 		/>
 	</div>
 	<CaseServiceFilter options={serviceOptions} selected={filters.recordTypes} onChange={onServices} />
+	<CaseExactStatusFilter options={exactStatusOptions} selected={filters.sfStatuses} onChange={onExactStatuses} />
 	<div class="right">
 		{#if activeView.editable}
 			<button type="button" class="btn btn-outline btn-sm" on:click={onEditView}>Edit view</button>

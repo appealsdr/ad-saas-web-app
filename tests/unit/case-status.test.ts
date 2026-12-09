@@ -7,8 +7,11 @@ import {
 	STATUS_GROUPS,
 	caseStatusBadge,
 	countByGroup,
+	exactStatusOptions,
 	isClosedCase,
 	isWaitingOnClientCase,
+	matchesExactStatus,
+	normalizeExactStatuses,
 	normalizeStatusGroups,
 	statusGroupOf,
 	statusGroupsForId
@@ -92,6 +95,38 @@ describe('group ids from saved views and links', () => {
 		expect(normalizeStatusGroups(['resolved', 'waiting', 'open', 'waiting_client', 'bogus'])).toEqual([
 			'open', 'waiting_client', 'waiting_amazon', 'closed'
 		]);
+	});
+});
+
+describe('detailed (exact) status filter', () => {
+	const ALL = STATUS_GROUPS.map((g) => g.id);
+	it('offers all 14 statuses of the table, under their badge, in table order', () => {
+		const options = exactStatusOptions(ALL, []);
+		expect(options.flatMap((o) => o.statuses)).toEqual(TABLE.map(([s]) => s));
+		expect(options.map((o) => [o.label, o.statuses.length])).toEqual([
+			['Open', 3], ['In Progress', 1], ['Waiting on Client', 1], ['Waiting on Amazon', 1], ['Closed', 8]
+		]);
+		for (const o of options) for (const s of o.statuses) expect(caseStatusBadge({ Status: s }).label).toBe(o.label);
+	});
+	it('offers only the given groups, plus unlisted statuses found on cases and anything already selected', () => {
+		const cases = [{ Status: 'Archived', isClosed: true }, { Status: 'Escalated' }, { Status: 'Draft' }];
+		expect(exactStatusOptions(['closed'], cases)).toEqual([
+			{ group: 'closed', label: 'Closed', statuses: [...TABLE.filter(([, b]) => b === 'Closed').map(([s]) => s), 'Archived'] }
+		]);
+		const open = exactStatusOptions(['open', 'in_progress'], cases, ['Closed']);
+		expect(open.map((o) => [o.group, o.statuses])).toEqual([
+			['open', ['Draft', 'New', 'Assigned', 'Escalated']],
+			['in_progress', ['In Progress - Tech']],
+			['closed', ['Closed']]
+		]);
+	});
+	it('matches the exact status, ignoring case and spaces; empty matches any', () => {
+		expect(matchesExactStatus({ Status: 'Canceled - Client' }, ['canceled -  client'])).toBe(true);
+		expect(matchesExactStatus({ Status: 'Canceled - Client' }, ['Canceled - AppealsDr'])).toBe(false);
+		expect(matchesExactStatus({ Status: 'Anything' }, [])).toBe(true);
+	});
+	it('normalises to the table spelling and order, unlisted ones after, A–Z', () => {
+		expect(normalizeExactStatuses(['zeta', 'closed', ' ', 'NEW', 'Archived', 'new'])).toEqual(['New', 'Closed', 'Archived', 'zeta']);
 	});
 });
 

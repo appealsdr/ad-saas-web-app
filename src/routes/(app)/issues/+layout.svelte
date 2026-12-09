@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * Account-wide Cases: view tabs (standard + saved), search, filters, and the
-	 * Table / Split layouts. `v` (saved view), `status` / `types` (unsaved filter
-	 * changes), `view` (layout) and `q` live in the URL; only the last explicit
+	 * Table / Split layouts. `v` (saved view), `status` / `types` / `sfstatus` (unsaved
+	 * filter changes), `view` (layout) and `q` live in the URL; only the last explicit
 	 * layout choice is remembered (localStorage).
 	 *
 	 * The visible list is always derived from the latest server data. In split view
@@ -32,9 +32,11 @@
 		type CaseViewMode,
 		type IssueRow
 	} from '$lib/cases/case-list';
+	import { exactStatusOptions, normalizeExactStatuses } from '$lib/cases/case-status';
 	import {
 		allViews,
 		applyFilters,
+		availableStatuses,
 		countByStatusGroup,
 		countForFilters,
 		effectiveFilters,
@@ -124,6 +126,8 @@
 	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
 	$: statusCounts = countByStatusGroup(issues, filters, query);
 	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
+	// Only the statuses this view's groups can show (Open view: Draft … Waiting on Amazon).
+	$: exactOptions = exactStatusOptions(availableStatuses(activeView), issues, filters.sfStatuses);
 	$: pendingCaseId =
 		$navigating?.to?.route.id === CASE_ROUTE ? ($navigating.to.params?.caseId ?? null) : null;
 	$: activeCaseId = pendingCaseId ?? routeCaseId;
@@ -158,6 +162,7 @@
 	const onToggleStatus = (g: StatusGroup) => withDraft({ statuses: toggleStatus(activeView, filters, g) });
 	const onClearStatus = () => withDraft({ statuses: activeView.statuses });
 	const onServices = (types: string[]) => withDraft({ recordTypes: types });
+	const onExactStatuses = (sfStatuses: string[]) => withDraft({ sfStatuses: normalizeExactStatuses(sfStatuses) });
 
 	// ── Saved views: create / update / delete ──
 	let builder: { editing: CaseView | null; initial: Partial<CaseViewInput> } | null = null;
@@ -219,6 +224,7 @@
 		viewCounts,
 		filters,
 		serviceOptions,
+		exactStatusOptions: exactOptions,
 		statusCounts,
 		query,
 		view,
@@ -232,7 +238,8 @@
 		onEditView: openEditView,
 		onToggleStatus,
 		onClearStatus,
-		onServices
+		onServices,
+		onExactStatuses
 	};
 
 	// ── Keep the URL explicit and consistent with the route ──
@@ -378,6 +385,7 @@
 		editing={builder.editing}
 		initial={builder.initial}
 		{serviceOptions}
+		exactStatusOptionsFor={(groups: StatusGroup[], selected: string[]) => exactStatusOptions(groups, issues, selected)}
 		countFor={(f: CaseViewFilters) => countForFilters(issues, f)}
 		onSave={saveBuilder}
 		onDelete={builder.editing ? deleteBuilderView : null}

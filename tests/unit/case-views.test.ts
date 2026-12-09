@@ -6,6 +6,8 @@ import CaseCompactList from '../../src/lib/components/cases/CaseCompactList.svel
 import CaseListToolbar from '../../src/lib/components/cases/CaseListToolbar.svelte';
 import CaseListStatus from '../../src/lib/components/cases/CaseListStatus.svelte';
 import CaseWorkspace from '../../src/lib/components/cases/CaseWorkspace.svelte';
+import CaseViewBuilder from '../../src/lib/components/cases/CaseViewBuilder.svelte';
+import { exactStatusOptions } from '../../src/lib/cases/case-status';
 
 const row = (over: Record<string, unknown> = {}) => ({
 	Id: '500A', CaseNumber: '00012', Subject: 'Listing removed', Status: 'In Progress - Tech', Priority: 'High',
@@ -66,7 +68,7 @@ describe('toolbar and states', () => {
 	];
 	const toolbar = (over: Record<string, unknown> = {}) =>
 		html(CaseListToolbar, {
-			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [] },
+			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [], sfStatuses: [] },
 			statusCounts: { open: 1, in_progress: 1, waiting_client: 2, waiting_amazon: 3, closed: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
 		});
 	it('shows standard and saved views as tabs, the active one pressed', () => {
@@ -84,6 +86,13 @@ describe('toolbar and states', () => {
 			['open', 'Open', 1], ['in_progress', 'In Progress', 1], ['waiting_client', 'Waiting on Client', 2], ['waiting_amazon', 'Waiting on Amazon', 3]
 		]);
 		expect(chips(toolbar({ activeView: views[1] }))).toEqual([['closed', 'Closed', 0]]);
+	});
+	it('has a Detailed status filter next to Service, showing what is picked', () => {
+		const out = toolbar();
+		expect(out.indexOf('Service:')).toBeLessThan(out.indexOf('Detailed status:'));
+		expect(out).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*Any/);
+		expect(toolbar({ filters: { recordTypes: [], statuses: [], sfStatuses: ['Draft'] } })).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*Draft/);
+		expect(toolbar({ filters: { recordTypes: [], statuses: [], sfStatuses: ['Draft', 'New'] } })).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*2 selected/);
 	});
 	it('marks the layout switch and shows Edit view only for views the user can edit', () => {
 		expect(toolbar()).toContain('aria-label="Layout"');
@@ -124,5 +133,25 @@ describe('CaseWorkspace', () => {
 		expect(split).toContain('Open full page');
 		expect(split).toContain('href="/stores/store-1/issues/500A"');
 		expect(split).toContain('Back to cases');
+	});
+});
+
+describe('CaseViewBuilder', () => {
+	const builder = (initial: Record<string, unknown> = {}) =>
+		html(CaseViewBuilder, {
+			editing: null, initial, serviceOptions: ['Appeal'], countFor: () => 0, onSave: async () => null, onClose: () => {},
+			exactStatusOptionsFor: (groups: never[], selected: string[]) => exactStatusOptions(groups, [], selected)
+		});
+	it('offers every Salesforce status as a Detailed status, under its badge', () => {
+		const out = builder();
+		expect(out).toContain('Detailed status');
+		for (const s of ['Draft', 'Assigned', 'In Progress - Tech', 'Waiting on Amazon', 'Canceled - AppealsDr', 'Closed - No Resolution', 'Resolved']) {
+			expect(out).toMatch(new RegExp(`>(<!--[^>]*-->)*${s}(<!--[^>]*-->)*</label>`));
+		}
+	});
+	it('narrows the choices to the chosen status groups and marks the picked ones', () => {
+		const out = builder({ statuses: ['waiting_amazon'], sfStatuses: ['Waiting on Amazon'] });
+		expect(out).not.toContain('Canceled - Client');
+		expect(out).toMatch(/class="pill [^"]*\bon"><input type="checkbox" checked=""[^>]*\/>(<!--[^>]*-->)*Waiting on Amazon<\/label><!--\]--><\/div>/);
 	});
 });

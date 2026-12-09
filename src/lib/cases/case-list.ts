@@ -89,6 +89,7 @@ export function caseListHref({ view, viewId, draft, query, caseId }: CaseListSta
 	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
 	if (draft?.statuses) params.set('status', draft.statuses.join(','));
 	if (draft?.recordTypes) params.set('types', draft.recordTypes.join('|'));
+	if (draft?.sfStatuses) params.set('sfstatus', draft.sfStatuses.join('|'));
 	if (query !== '') params.set('q', query);
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
