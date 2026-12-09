@@ -11,6 +11,7 @@
  *   3. Best-effort POST to Salesforce Store__c; on success store sfdc_store_id.
  *   4. Return the new store id — UI navigates to /stores/<id>/connect to kick off SP-API.
  */
+import { isClosedCase } from '$lib/cases/case-status';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
@@ -78,7 +79,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	if (casesResult.ok) {
 		for (const c of casesResult.cases) {
 			if (!c.sfdcStoreId) continue;
-			if (/closed|resolved/i.test(c.Status)) continue;
+			if (isClosedCase(c)) continue;
 			openCasesByStore.set(c.sfdcStoreId, (openCasesByStore.get(c.sfdcStoreId) ?? 0) + 1);
 		}
 	}

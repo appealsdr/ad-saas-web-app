@@ -13,7 +13,8 @@
 	import NotifyTechnicianHelp from '$components/cases/NotifyTechnicianHelp.svelte';
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import RequiredFiles from '$components/files/RequiredFiles.svelte';
-	import { isWaitingOnClient } from '$lib/cases/case-list';
+	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
+	import { isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { watchCaseVersion } from '$lib/cases/refresh';
 	import { refreshAfterCaseMutation } from '$lib/cases/refresh-client';
 	import { refreshNotifications } from '$lib/stores/notifications';
@@ -64,24 +65,8 @@
 		if (type === 'checkbox') return v ? 'Yes' : 'No';
 		return v === null || v === '' ? '—' : String(v);
 	}
-	// ── Status → mockup badge classes ──
-	const STATUS_BADGE: Record<string, string> = {
-		'new': 'badge-orange',
-		'open': 'badge-orange',
-		'working': 'badge-blue',
-		'in progress': 'badge-blue',
-		'in progress - tech': 'badge-blue',
-		'waiting on client': 'badge-red',
-		'waiting': 'badge-red',
-		'pending': 'badge-red',
-		'closed': 'badge-green',
-		'resolved': 'badge-green'
-	};
-	function badgeClass(status: string): string {
-		return STATUS_BADGE[status.toLowerCase()] ?? 'badge-grey';
-	}
 	// ── "Notify technician" ──
-	$: waitingOnClient = data.case.Status.trim().toLowerCase() === 'waiting on client';
+	$: waitingOnClient = isWaitingOnClientCase(data.case);
 	$: canNotify = data.clientTodo?.length === 0;
 	let notifyOpen = false;
 	let notified: string | null = null;
@@ -139,7 +124,7 @@
 		<div class="hero-main">
 			<div class="hero-title-row">
 				<h1 class="hero-title">{data.case.Subject ?? data.case.recordTypeName ?? data.case.CaseNumber}</h1>
-				<span class={`badge ${badgeClass(data.case.Status)}`}>{data.case.Status}</span>
+				<CaseStatusBadge status={data.case.Status} isClosed={data.case.isClosed} />
 				{#if waitingOnClient}
 					<span class="notify">
 						<button type="button" class="btn btn-primary btn-sm" data-mutates disabled={!canNotify} on:click={openNotify}>Notify technician</button>
@@ -173,7 +158,7 @@
 					{/each}
 				</ul>
 			{/if}
-				{#if isWaitingOnClient(data.case.Status) && pendingFiles.length > 0}
+				{#if waitingOnClient && pendingFiles.length > 0}
 				<div class="alert alert-warn" style="margin:0">
 					⚠️ Action required: Please upload the requested documents to proceed.
 				</div>
@@ -436,16 +421,6 @@
 		border-bottom: 1px solid var(--grey-line);
 	}
 
-	/* ── Badges (mockup-style) ───────────────────────────────── */
-	.badge {
-		display: inline-block; padding: 3px 10px;
-		font-size: 11px; font-weight: 700; border-radius: 12px;
-	}
-	.badge-orange { background: #fff1de; color: #b45309; }
-	.badge-blue   { background: #dbeafe; color: #1d4ed8; }
-	.badge-yellow { background: #fef3c7; color: #92400e; }
-	.badge-green  { background: #d1fae5; color: #047857; }
-	.badge-grey   { background: #e5e7eb; color: #374151; }
 	/* ── Buttons (mockup small variants) ─────────────────────── */
 	.btn-sm {
 		padding: 5px 12px; font-size: 12px; font-weight: 600;

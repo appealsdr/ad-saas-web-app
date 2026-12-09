@@ -8,9 +8,9 @@ import {
 	MAX_VIEWS_PER_USER,
 	type CaseColumnId,
 	type CaseView,
-	type CaseViewInput,
-	type StatusGroup
+	type CaseViewInput
 } from '$lib/cases/case-views';
+import { normalizeStatusGroups } from '$lib/cases/case-status';
 
 interface Row {
 	id: string;
@@ -19,6 +19,7 @@ interface Row {
 	scope: 'personal' | 'shared';
 	record_types: string[];
 	statuses: string[];
+	sf_statuses: string[];
 	columns: string[];
 	layout: 'table' | 'split';
 }
@@ -32,7 +33,9 @@ function toView(r: Row, userId: string): CaseView {
 		name: r.name,
 		kind: r.scope,
 		recordTypes: r.record_types,
-		statuses: r.statuses as StatusGroup[],
+		// Rows saved before the five status groups carry old ids ("waiting", "resolved").
+		statuses: normalizeStatusGroups(r.statuses),
+		sfStatuses: r.sf_statuses ?? [],
 		columns: r.columns as CaseColumnId[],
 		layout: r.layout,
 		editable: r.created_by === userId
@@ -46,7 +49,7 @@ export async function accountIdForUser(userId: string): Promise<string | null> {
 
 export async function listCaseViews(accountId: string, userId: string): Promise<CaseView[]> {
 	const rows = await sql<Row[]>`
-		SELECT id, created_by, name, scope, record_types, statuses, columns, layout FROM case_views
+		SELECT id, created_by, name, scope, record_types, statuses, sf_statuses, columns, layout FROM case_views
 		WHERE account_id = ${accountId} AND (scope = 'shared' OR created_by = ${userId})
 		ORDER BY created_at, id
 	`;
@@ -63,9 +66,9 @@ export async function createCaseView(accountId: string, userId: string, input: C
 		return { ok: false, status: 409, error: `You can have up to ${MAX_VIEWS_PER_USER} views. Delete one to add another.` };
 	}
 	const [row] = await sql<Row[]>`
-		INSERT INTO case_views (account_id, created_by, name, scope, record_types, statuses, columns, layout)
-		VALUES (${accountId}, ${userId}, ${input.name}, ${input.scope}, ${sql.array(input.recordTypes, TEXT_ARRAY)}, ${sql.array(input.statuses, TEXT_ARRAY)}, ${sql.array(input.columns, TEXT_ARRAY)}, ${input.layout})
-		RETURNING id, created_by, name, scope, record_types, statuses, columns, layout
+		INSERT INTO case_views (account_id, created_by, name, scope, record_types, statuses, sf_statuses, columns, layout)
+		VALUES (${accountId}, ${userId}, ${input.name}, ${input.scope}, ${sql.array(input.recordTypes, TEXT_ARRAY)}, ${sql.array(input.statuses, TEXT_ARRAY)}, ${sql.array(input.sfStatuses, TEXT_ARRAY)}, ${sql.array(input.columns, TEXT_ARRAY)}, ${input.layout})
+		RETURNING id, created_by, name, scope, record_types, statuses, sf_statuses, columns, layout
 	`;
 	return { ok: true, view: toView(row, userId) };
 }
@@ -74,9 +77,9 @@ export async function updateCaseView(accountId: string, userId: string, id: stri
 	const [row] = await sql<Row[]>`
 		UPDATE case_views
 		SET name = ${input.name}, scope = ${input.scope}, record_types = ${sql.array(input.recordTypes, TEXT_ARRAY)},
-		    statuses = ${sql.array(input.statuses, TEXT_ARRAY)}, columns = ${sql.array(input.columns, TEXT_ARRAY)}, layout = ${input.layout}, updated_at = now()
+		    statuses = ${sql.array(input.statuses, TEXT_ARRAY)}, sf_statuses = ${sql.array(input.sfStatuses, TEXT_ARRAY)}, columns = ${sql.array(input.columns, TEXT_ARRAY)}, layout = ${input.layout}, updated_at = now()
 		WHERE id = ${id} AND account_id = ${accountId} AND created_by = ${userId}
-		RETURNING id, created_by, name, scope, record_types, statuses, columns, layout
+		RETURNING id, created_by, name, scope, record_types, statuses, sf_statuses, columns, layout
 	`;
 	return row ? { ok: true, view: toView(row, userId) } : { ok: false, status: 404, error: 'View not found.' };
 }
