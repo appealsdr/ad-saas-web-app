@@ -10,34 +10,20 @@
  * saved yet (`types=` / `status=`). A draft key that equals the view's own value is
  * dropped from the URL.
  */
-import { DEFAULT_VIEW_ID, isResolved, isWaitingOnClient, filterIssues, type CaseViewMode, type IssueRow } from './case-list';
+import { DEFAULT_VIEW_ID, filterIssues, type CaseViewMode, type IssueRow } from './case-list';
+import {
+	STATUS_GROUPS,
+	caseStatusGroup,
+	emptyGroupCounts,
+	normalizeStatusGroups,
+	statusGroupLabel,
+	statusGroupOf,
+	statusGroupsForId,
+	type CaseStatusFields,
+	type StatusGroup
+} from './case-status';
 
-export { DEFAULT_VIEW_ID };
-
-// ─── Status groups ──────────────────────────────────────────────────────
-
-export type StatusGroup = 'open' | 'in_progress' | 'waiting' | 'resolved';
-
-export const STATUS_GROUPS: readonly { id: StatusGroup; label: string }[] = [
-	{ id: 'open', label: 'Open' },
-	{ id: 'in_progress', label: 'In progress' },
-	{ id: 'waiting', label: 'Waiting on client' },
-	{ id: 'resolved', label: 'Resolved' }
-];
-const GROUP_IDS = new Set<string>(STATUS_GROUPS.map((g) => g.id));
-
-export function statusGroupLabel(group: StatusGroup): string {
-	return STATUS_GROUPS.find((g) => g.id === group)?.label ?? group;
-}
-
-/** Every status belongs to exactly one group; anything unrecognised counts as open. */
-export function statusGroupOf(status: string): StatusGroup {
-	if (isResolved(status)) return 'resolved';
-	if (isWaitingOnClient(status)) return 'waiting';
-	const s = status.toLowerCase();
-	if (s.includes('progress') || s.includes('working')) return 'in_progress';
-	return 'open';
-}
+export { DEFAULT_VIEW_ID, STATUS_GROUPS, statusGroupLabel, statusGroupOf, type StatusGroup };
 
 // ─── Columns ────────────────────────────────────────────────────────────
 
@@ -81,8 +67,8 @@ export interface CaseView extends CaseViewFilters {
 }
 
 export const SYSTEM_VIEWS: readonly CaseView[] = [
-	{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting'], columns: [...ALL_COLUMNS], layout: null, editable: false },
-	{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['resolved'], columns: [...ALL_COLUMNS], layout: null, editable: false }
+	{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'], columns: [...ALL_COLUMNS], layout: null, editable: false },
+	{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['closed'], columns: [...ALL_COLUMNS], layout: null, editable: false }
 ];
 
 export function allViews(custom: readonly CaseView[]): CaseView[] {
@@ -95,12 +81,12 @@ export function findView(views: readonly CaseView[], id: string | null | undefin
 
 // ─── Filtering ──────────────────────────────────────────────────────────
 
-type Filterable = Pick<IssueRow, 'Status' | 'recordTypeName'>;
+type Filterable = CaseStatusFields & Pick<IssueRow, 'recordTypeName'>;
 
 const norm = (s: string) => s.trim().toLowerCase();
 
 export function matchesFilters(c: Filterable, f: CaseViewFilters): boolean {
-	if (f.statuses.length && !f.statuses.includes(statusGroupOf(c.Status))) return false;
+	if (f.statuses.length && !f.statuses.includes(caseStatusGroup(c))) return false;
 	if (f.recordTypes.length) {
 		const t = c.recordTypeName ? norm(c.recordTypeName) : null;
 		if (t === null || !f.recordTypes.some((r) => norm(r) === t)) return false;
@@ -186,17 +172,18 @@ export function countByStatusGroup(
 	filters: CaseViewFilters,
 	query: string
 ): Record<StatusGroup, number> {
-	const counts: Record<StatusGroup, number> = { open: 0, in_progress: 0, waiting: 0, resolved: 0 };
-	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query)) counts[statusGroupOf(c.Status)]++;
+	const counts = emptyGroupCounts();
+	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query)) counts[caseStatusGroup(c)]++;
 	return counts;
 }
 
 // ─── URL ────────────────────────────────────────────────────────────────
 
+/** Old ids ("waiting", "resolved") still in bookmarked links map to their group. */
 export function parseStatusGroups(value: string | null): StatusGroup[] | undefined {
 	if (value === null) return undefined;
 	if (value === 'all') return undefined; // legacy "All" badge
-	return value.split(',').filter((g): g is StatusGroup => GROUP_IDS.has(g));
+	return normalizeStatusGroups(value.split(','));
 }
 
 export function parseRecordTypes(value: string | null): string[] | undefined {
@@ -258,8 +245,8 @@ export function parseCaseViewInput(body: unknown): { ok: true; value: CaseViewIn
 	const recordTypes = [...new Set(b.recordTypes.map((t) => t.trim()).filter(Boolean))];
 	if (recordTypes.some((t) => t.length > 100 || t.includes('|'))) return { ok: false, error: 'Invalid services.' };
 
-	if (!isStringArray(b.statuses) || b.statuses.some((s) => !GROUP_IDS.has(s))) return { ok: false, error: 'Invalid statuses.' };
-	const statuses = STATUS_GROUPS.map((g) => g.id).filter((g) => (b.statuses as string[]).includes(g));
+	if (!isStringArray(b.statuses) || b.statuses.some((s) => statusGroupsForId(s).length === 0)) return { ok: false, error: 'Invalid statuses.' };
+	const statuses = normalizeStatusGroups(b.statuses);
 
 	if (!isStringArray(b.columns) || b.columns.some((c) => !COLUMN_IDS.has(c))) return { ok: false, error: 'Invalid columns.' };
 	const wanted = new Set<string>([...(b.columns as string[]), 'number']);

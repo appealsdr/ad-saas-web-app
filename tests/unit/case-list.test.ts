@@ -4,6 +4,7 @@ import {
 	canonicalCaseHref,
 	describeListChange,
 	filterIssues,
+	ISSUE_FILTERS,
 	matchesIssueFilter,
 	parseIssueFilter,
 	parseViewMode,
@@ -15,32 +16,30 @@ import {
 	type IssueFilter
 } from '../../src/lib/cases/case-list';
 
-describe('status taxonomy', () => {
-	const table: [string, IssueFilter[]][] = [
-		['New', ['open']],
-		['Open', ['open']],
-		['Reopened', ['open']],
-		['In Progress', ['in_progress']],
-		['Working', ['in_progress']],
-		['Waiting on Client', ['waiting']],
-		['Pending', ['waiting']],
-		['Awaiting Amazon', ['waiting']],
-		['Closed', ['resolved']],
-		['Resolved', ['resolved']],
-		['Escalated', []],
-		['Newly assigned', []]
+describe('status filter', () => {
+	// The full Salesforce table is in case-status.test.ts; each status matches exactly one filter.
+	const table: [string, IssueFilter][] = [
+		['Draft', 'open'],
+		['In Progress - Tech', 'in_progress'],
+		['Waiting on Client', 'waiting_client'],
+		['Waiting on Amazon', 'waiting_amazon'],
+		['Canceled - Client', 'closed'],
+		['Escalated', 'open']
 	];
-	it.each(table)('%s', (status, expected) => {
-		const filters: IssueFilter[] = ['open', 'in_progress', 'waiting', 'resolved'];
-		expect(filters.filter((f) => matchesIssueFilter(status, f))).toEqual(expected);
-		expect(matchesIssueFilter(status, 'all')).toBe(true);
+	it.each(table)('%s', (Status, expected) => {
+		const filters = ISSUE_FILTERS.map((f) => f.id).filter((f) => f !== 'all');
+		expect(filters.filter((f) => matchesIssueFilter({ Status }, f))).toEqual([expected]);
+		expect(matchesIssueFilter({ Status }, 'all')).toBe(true);
+	});
+	it('offers All plus the five badges', () => {
+		expect(ISSUE_FILTERS.map((f) => f.label)).toEqual(['All', 'Open', 'In Progress', 'Waiting on Client', 'Waiting on Amazon', 'Closed']);
 	});
 });
 
 describe('filterIssues', () => {
 	const rows = [
 		{ CaseNumber: '00001', Subject: 'Listing suspended', storeName: 'Acme', Status: 'New' },
-		{ CaseNumber: '00002', Subject: null, storeName: null, Status: 'Working' },
+		{ CaseNumber: '00002', Subject: null, storeName: null, Status: 'In Progress - Tech' },
 		{ CaseNumber: '00003', Subject: 'A-to-Z claim', storeName: 'Beta Goods', Status: 'Closed' }
 	];
 	const numbers = (f: IssueFilter, q: string) => filterIssues(rows, f, q).map((r) => r.CaseNumber);
@@ -52,7 +51,7 @@ describe('filterIssues', () => {
 		expect(numbers('all', 'nothing')).toEqual([]);
 	});
 	it('combines the badge with the search', () => {
-		expect(numbers('resolved', 'a')).toEqual(['00003']);
+		expect(numbers('closed', 'a')).toEqual(['00003']);
 		expect(numbers('open', 'beta')).toEqual([]);
 	});
 });
@@ -62,7 +61,7 @@ describe('URL state and view preference', () => {
 		expect(parseViewMode('split')).toBe('split');
 		expect(parseViewMode('grid')).toBeNull();
 		expect(parseViewMode(null)).toBeNull();
-		expect(parseIssueFilter('waiting')).toBe('waiting');
+		expect(parseIssueFilter('waiting_amazon')).toBe('waiting_amazon');
 		expect(parseIssueFilter('bogus')).toBe('all');
 		expect(parseIssueFilter(null)).toBe('all');
 	});
@@ -90,8 +89,8 @@ describe('URL state and view preference', () => {
 	it('builds list and selection links that keep view, unsaved filters and search', () => {
 		expect(caseListHref({ view: 'table', query: '' })).toBe('/issues?view=table');
 		expect(caseListHref({ view: 'table', viewId: 'open', query: '' })).toBe('/issues?view=table');
-		expect(caseListHref({ view: 'split', viewId: 'closed', draft: { statuses: ['waiting'] }, query: 'a & b', caseId: '500A' })).toBe(
-			'/issues/500A?view=split&v=closed&status=waiting&q=a+%26+b'
+		expect(caseListHref({ view: 'split', viewId: 'closed', draft: { statuses: ['waiting_client'] }, query: 'a & b', caseId: '500A' })).toBe(
+			'/issues/500A?view=split&v=closed&status=waiting_client&q=a+%26+b'
 		);
 		expect(caseListHref({ view: 'table', draft: { recordTypes: ['Appeal', 'Suspension'] }, query: '', caseId: '500A' })).toBe(
 			'/issues?view=table&types=Appeal%7CSuspension&case=500A'

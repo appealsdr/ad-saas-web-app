@@ -8,7 +8,7 @@ import CaseListStatus from '../../src/lib/components/cases/CaseListStatus.svelte
 import CaseWorkspace from '../../src/lib/components/cases/CaseWorkspace.svelte';
 
 const row = (over: Record<string, unknown> = {}) => ({
-	Id: '500A', CaseNumber: '00012', Subject: 'Listing removed', Status: 'In Progress', Priority: 'High',
+	Id: '500A', CaseNumber: '00012', Subject: 'Listing removed', Status: 'In Progress - Tech', Priority: 'High',
 	CreatedDate: '2026-01-02T00:00:00Z', LastModifiedDate: '2026-01-03T00:00:00Z', recordTypeName: 'Appeal',
 	sfdcStoreId: 'sf', localStoreId: 'store-1', storeName: 'Acme', ...over
 });
@@ -46,8 +46,9 @@ describe('CaseCompactList', () => {
 		expect(open).toMatch(/Required Files: (<!--[^>]*-->)*Invoice/);
 		expect(list('Closed')).not.toMatch(/Onboarding information|Required Files/);
 	});
-	it('shows each status as a badge, for unlinked cases too', () => {
-		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress/g)).toHaveLength(2);
+	it('shows each status as its badge label, for unlinked cases too', () => {
+		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress</g)).toHaveLength(2);
+		expect(out).not.toContain('In Progress - Tech');
 	});
 	it('marks the selection and gives unlinked cases no link', () => {
 		expect(out.match(/aria-current="true"/g)).toHaveLength(1);
@@ -59,14 +60,14 @@ describe('CaseCompactList', () => {
 
 describe('toolbar and states', () => {
 	const views = [
-		{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting'], columns: [], layout: null, editable: false },
-		{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['resolved'], columns: [], layout: null, editable: false },
+		{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'], columns: [], layout: null, editable: false },
+		{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['closed'], columns: [], layout: null, editable: false },
 		{ id: 'v1', name: 'Suspensions', kind: 'shared', recordTypes: ['Suspension'], statuses: [], columns: [], layout: 'table', editable: true }
 	];
 	const toolbar = (over: Record<string, unknown> = {}) =>
 		html(CaseListToolbar, {
 			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [] },
-			statusCounts: { open: 1, in_progress: 1, waiting: 0, resolved: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
+			statusCounts: { open: 1, in_progress: 1, waiting_client: 2, waiting_amazon: 3, closed: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
 		});
 	it('shows standard and saved views as tabs, the active one pressed', () => {
 		const out = toolbar();
@@ -76,10 +77,13 @@ describe('toolbar and states', () => {
 		expect(out).toMatch(/class="tab[^"]*active[^"]*"[^>]*aria-pressed="true"/);
 	});
 	it('offers only the view\'s own statuses as chips, with counts', () => {
-		const out = toolbar();
-		expect(out).toContain('Waiting on client');
-		expect(out).not.toContain('Resolved');
-		expect(toolbar({ activeView: views[1] })).toContain('Resolved');
+		const chips = (out: string) =>
+			[...out.matchAll(/class="dot dot-([a-z_]+)[^"]*"[^>]*><\/span>(?:<!--[^>]*-->)*([^<]+)<span class="c[^"]*">(?:<!--[^>]*-->)*(\d+)/g)]
+				.map((m) => [m[1], m[2], Number(m[3])]);
+		expect(chips(toolbar())).toEqual([
+			['open', 'Open', 1], ['in_progress', 'In Progress', 1], ['waiting_client', 'Waiting on Client', 2], ['waiting_amazon', 'Waiting on Amazon', 3]
+		]);
+		expect(chips(toolbar({ activeView: views[1] }))).toEqual([['closed', 'Closed', 0]]);
 	});
 	it('marks the layout switch and shows Edit view only for views the user can edit', () => {
 		expect(toolbar()).toContain('aria-label="Layout"');

@@ -8,9 +8,9 @@ import {
 	MAX_VIEWS_PER_USER,
 	type CaseColumnId,
 	type CaseView,
-	type CaseViewInput,
-	type StatusGroup
+	type CaseViewInput
 } from '$lib/cases/case-views';
+import { normalizeStatusGroups } from '$lib/cases/case-status';
 
 interface Row {
 	id: string;
@@ -32,7 +32,8 @@ function toView(r: Row, userId: string): CaseView {
 		name: r.name,
 		kind: r.scope,
 		recordTypes: r.record_types,
-		statuses: r.statuses as StatusGroup[],
+		// Rows saved before the five status groups carry old ids ("waiting", "resolved").
+		statuses: normalizeStatusGroups(r.statuses),
 		columns: r.columns as CaseColumnId[],
 		layout: r.layout,
 		editable: r.created_by === userId

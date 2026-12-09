@@ -12,6 +12,7 @@
 		type CaseViewFilters,
 		type StatusGroup
 	} from '$lib/cases/case-views';
+	import { emptyGroupCounts } from '$lib/cases/case-status';
 	import CaseServiceFilter from './CaseServiceFilter.svelte';
 
 	export let views: CaseView[] = [];
@@ -20,7 +21,7 @@
 	export let viewCounts: Record<string, number> = {};
 	export let filters: CaseViewFilters = { recordTypes: [], statuses: [] };
 	export let serviceOptions: string[] = [];
-	export let statusCounts: Record<StatusGroup, number> = { open: 0, in_progress: 0, waiting: 0, resolved: 0 };
+	export let statusCounts: Record<StatusGroup, number> = emptyGroupCounts();
 
 	export let query = '';
 	export let view: CaseViewMode = 'table';
@@ -167,9 +168,11 @@
 	.chip .c { font-weight: 500; color: var(--grey-text); }
 	.chip.on .c { color: #dce3f0; }
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: #8a97b3; }
+	/* Same colours as the status badges (STATUS_GROUPS in $lib/cases/case-status). */
 	.dot-in_progress { background: var(--orange); }
-	.dot-waiting { background: var(--red); }
-	.dot-resolved { background: var(--green); }
+	.dot-waiting_client { background: var(--red); }
+	.dot-waiting_amazon { background: var(--blue); }
+	.dot-closed { background: var(--green); }
 	.link { border: none; background: transparent; color: var(--navy); font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 6px 8px; }
 
 	.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
