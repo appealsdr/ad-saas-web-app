@@ -15,7 +15,7 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 	orderId: '112-1234567-1234567', asin: 'B00J5HVJUY', sfdcStoreId: 'a0S000000000001AAA', localStoreId: 'store-1', storeName: 'Acme',
 	...over
 });
-const custom: CaseView = { id: 'v1', name: 'Suspensions', kind: 'personal', recordTypes: ['Suspension'], statuses: [], columns: ['number', 'status'], layout: 'table', editable: true };
+const custom: CaseView = { id: 'v1', name: 'Suspensions', kind: 'personal', recordTypes: ['Suspension'], statuses: [], sfStatuses: [], columns: ['number', 'status'], layout: 'table', editable: true };
 const views = allViews([custom]);
 const list = (q: string) => new URLSearchParams(q);
 
@@ -75,8 +75,13 @@ describe('selectExportRows', () => {
 		expect(selectExportRows(issues, views, list('v=open&q=nothing-matches'))).toMatchObject({ ok: false, status: 422 });
 		expect(selectExportRows(issues, views, list('v=someone-elses-view'))).toMatchObject({ ok: false, status: 404 });
 	});
-	it('reads an old ?status=resolved link like the page does', () => {
+	it('applies the Detailed status filter (exact Salesforce status) from the URL', () => {
+		expect(ids(selectExportRows(issues, views, list('v=open&sfstatus=waiting on client')))).toEqual([ID(3)]);
+		expect(ids(selectExportRows(issues, views, list('v=v1&sfstatus=New|In Progress - Tech')))).toEqual([ID(1), ID(4)]);
+	});
+	it('reads old ?status=resolved / waiting links like the page does', () => {
 		expect(ids(selectExportRows(issues, views, list('status=resolved')))).toEqual([ID(2)]);
+		expect(ids(selectExportRows(issues, views, list('v=open&status=waiting')))).toEqual([ID(3)]);
 	});
 });
 
@@ -96,7 +101,12 @@ describe('cell values', () => {
 		expect(dateInZone('garbage', 'UTC')).toBeNull();
 	});
 	it('shows the status the list shows and says when a store is not linked', () => {
-		expect(exportCell(row(1, { Status: 'Waiting on Amazon' }), 'status', 'UTC')).toEqual({ kind: 'text', text: 'Waiting on Amazon' });
+		const status = (Status: string, isClosed?: boolean) => exportCell(row(1, { Status, isClosed }), 'status', 'UTC');
+		expect(status('Waiting on Amazon')).toEqual({ kind: 'text', text: 'Waiting on Amazon' });
+		expect(status('In Progress - Tech')).toEqual({ kind: 'text', text: 'In Progress' });
+		expect(status('Draft')).toEqual({ kind: 'text', text: 'Open' });
+		expect(status('Canceled - Client')).toEqual({ kind: 'text', text: 'Closed' });
+		expect(status('Archived', true)).toEqual({ kind: 'text', text: 'Closed' });
 		expect(exportCell(row(1, { localStoreId: null, storeName: null }), 'store', 'UTC')).toEqual({ kind: 'text', text: 'Unlinked store' });
 		expect(exportCell(row(1, { orderId: null }), 'orderId', 'UTC')).toEqual({ kind: 'text', text: '' });
 	});
@@ -118,6 +128,7 @@ describe('CSV', () => {
 	});
 	it('writes a BOM, CRLF rows, the chosen columns in table order, and only the rows given', () => {
 		const csv = buildCsv([row(1, { Subject: 'Hello, "world"' }), row(2, { Subject: '-5 units' })], normalizeColumns(['subject', 'opened']), 'America/New_York');
+		expect(CSV_BOM).toBe(String.fromCharCode(0xfeff));
 		expect(csv.startsWith(CSV_BOM)).toBe(true);
 		expect(csv.slice(1).split('\r\n')).toEqual([
 			'Case #,Subject,Opened',
@@ -126,6 +137,10 @@ describe('CSV', () => {
 			''
 		]);
 	});
+	it('writes the status the list shows, not the raw Salesforce value', () => {
+		const csv = buildCsv([row(1, { Status: 'In Progress - Tech' }), row(2, { Status: 'Resolved - Client' })], ['number', 'status'], 'UTC');
+		expect(csv.slice(1).split('\r\n')).toEqual(['Case #,Status', '00044001,In Progress', '00044002,Closed', '']);
+	});
 	it('keeps non-Latin text', () => {
 		expect(buildCsv([row(1, { Subject: '日本語 ✓' })], ['number', 'subject'], 'UTC')).toContain('日本語 ✓');
 	});
@@ -133,12 +148,13 @@ describe('CSV', () => {
 
 describe('report details and file name', () => {
 	it('describes view, filters, search and selection', () => {
-		const lines = describeExport({ view: SYSTEM_VIEWS[0], filters: { recordTypes: ['Violation'], statuses: ['waiting'] }, query: ' zebra ', inView: 12, selectedOnly: true, count: 3 });
+		const lines = describeExport({ view: SYSTEM_VIEWS[0], filters: { recordTypes: ['Violation'], statuses: ['waiting_client', 'waiting_amazon'], sfStatuses: ['Waiting on Amazon'] }, query: ' zebra ', inView: 12, selectedOnly: true, count: 3 });
 		expect(Object.fromEntries(lines.map((l) => [l.label, l.value]))).toEqual({
-			View: 'Open (standard view)', Status: 'Waiting on client', Service: 'Violation', Search: '“zebra”', Records: '3 selected of 12 in the view'
+			View: 'Open (standard view)', Status: 'Waiting on Client, Waiting on Amazon', 'Detailed status': 'Waiting on Amazon', Service: 'Violation',
+			Search: '“zebra”', Records: '3 selected of 12 in the view'
 		});
-		const all = describeExport({ view: custom, filters: { recordTypes: [], statuses: [] }, query: '', inView: 1, selectedOnly: false, count: 1 });
-		expect(all.map((l) => l.value)).toEqual(['Suspensions (personal view)', 'Any', 'Any', 'None', 'All 1 case in the view']);
+		const all = describeExport({ view: custom, filters: { recordTypes: [], statuses: [], sfStatuses: [] }, query: '', inView: 1, selectedOnly: false, count: 1 });
+		expect(all.map((l) => l.value)).toEqual(['Suspensions (personal view)', 'Any', 'Any', 'Any', 'None', 'All 1 case in the view']);
 	});
 	it('names the file after the view and the local date', () => {
 		const at = new Date('2026-12-10T02:00:00Z');

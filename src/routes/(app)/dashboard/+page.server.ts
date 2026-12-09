@@ -9,6 +9,7 @@
  * available and surfaces non-fatal errors inline.
  */
 import { redirect } from '@sveltejs/kit';
+import { countByGroup, isClosedCase } from '$lib/cases/case-status';
 import type { PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
 import {
@@ -60,21 +61,6 @@ interface StoreRow {
 	spn_access_granted: boolean | null;
 }
 
-function isResolved(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('closed') || s.includes('resolved');
-}
-function isInProgress(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('progress') || s.includes('working');
-}
-function isWaiting(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('waiting') || s.includes('pending') || s.includes('awaiting');
-}
-function isOpen(status: string): boolean {
-	return !isResolved(status);
-}
 function startOfMonth(): number {
 	const d = new Date();
 	d.setUTCDate(1);
@@ -203,7 +189,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	}
 
 	// ── Action required: pending files + onboarding info, grouped per store / case ──
-	const openCaseIds = cases.filter((c) => !isResolved(c.Status)).map((c) => c.Id);
+	const openCaseIds = cases.filter((c) => !isClosedCase(c)).map((c) => c.Id);
 	const onboardingStatus = await listOnboardingStatusForCases(openCaseIds.slice(0, CASE_SCAN_LIMIT));
 
 	const actionMap = new Map<string, DashAction>();
@@ -253,16 +239,19 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// ── Stats ──
 	const monthStart = startOfMonth();
+	const byGroup = countByGroup(cases);
 	const stats = {
 		totalStores: stores.length,
 		connectedStores: stores.filter((s) => s.spapi_status === 'connected').length,
 		spnStores: stores.filter((s) => s.spn_access_granted === true).length,
 		totalCases: cases.length,
-		openCases: cases.filter((c) => isOpen(c.Status)).length,
-		inProgressCases: cases.filter((c) => isInProgress(c.Status)).length,
-		waitingCases: cases.filter((c) => isWaiting(c.Status)).length,
-		resolvedThisMonth: cases.filter(
-			(c) => isResolved(c.Status) && new Date(c.LastModifiedDate).getTime() >= monthStart
+		// Every group except Closed; the parts below are subsets of it.
+		openCases: cases.length - byGroup.closed,
+		inProgressCases: byGroup.in_progress,
+		waitingOnClientCases: byGroup.waiting_client,
+		waitingOnAmazonCases: byGroup.waiting_amazon,
+		closedThisMonth: cases.filter(
+			(c) => isClosedCase(c) && new Date(c.LastModifiedDate).getTime() >= monthStart
 		).length,
 		// Total outstanding actions (pending files + missing onboarding info).
 		pendingFiles: actionSummary.todos
@@ -277,7 +266,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.slice(0, RECENT_CASES_LIMIT);
 	// Outstanding documents / onboarding info for the open cases shown in the table.
 	const recentSteps = await getCaseSteps(
-		recentCasesBase.filter((c) => !/closed|resolved/i.test(c.Status)).map((c) => c.Id)
+		recentCasesBase.filter((c) => !isClosedCase(c)).map((c) => c.Id)
 	);
 	const recentCases = recentCasesBase
 		.map((c) => ({
@@ -286,6 +275,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			Subject: c.Subject,
 			recordTypeName: c.recordTypeName,
 			Status: c.Status,
+			isClosed: c.isClosed,
 			Priority: c.Priority,
 			orderId: c.orderId,
 			asin: c.asin,

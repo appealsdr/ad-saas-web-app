@@ -1,5 +1,7 @@
 <script lang="ts">
+	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import CaseStepsCell from '$components/cases/CaseStepsCell.svelte';
+	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import type { PageData } from './$types';
 
@@ -31,20 +33,6 @@
 		return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
 
-	const STATUS_BADGE: Record<string, string> = {
-		new: 'badge-orange', open: 'badge-orange',
-		working: 'badge-blue', 'in progress': 'badge-blue', 'in progress - tech': 'badge-blue',
-		'waiting on client': 'badge-red', waiting: 'badge-red', pending: 'badge-red',
-		closed: 'badge-green', resolved: 'badge-green'
-	};
-	function badgeClass(status: string): string {
-		return STATUS_BADGE[status.toLowerCase()] ?? 'badge-grey';
-	}
-	function isWaitingOnClient(status: string): boolean {
-		const s = status.toLowerCase();
-		return s.includes('waiting') || s.includes('pending') || s.includes('awaiting');
-	}
-
 	function truncate(s: string | null, n: number): string {
 		if (!s) return '';
 		return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -71,7 +59,8 @@
 			<div class="stat-label">Open Cases</div>
 			<div class="stat-value">{data.stats.openCases}</div>
 			<div class="stat-sub">
-				{data.stats.inProgressCases} in progress · {data.stats.waitingCases} waiting
+				{data.stats.inProgressCases} in progress · {data.stats.waitingOnClientCases} waiting on client ·
+				{data.stats.waitingOnAmazonCases} waiting on Amazon
 			</div>
 		</a>
 		<a class="stat-card" href="/stores">
@@ -85,7 +74,7 @@
 				{/if}
 			</div>
 		</a>
-		<a class="stat-card" href="/issues?status=waiting">
+		<a class="stat-card" href="/issues?status=waiting_client">
 			<div class="stat-label">Action Required</div>
 			<div class="stat-value" class:warn={data.stats.pendingFiles > 0}>{data.stats.pendingFiles}</div>
 			<div class="stat-sub">
@@ -97,8 +86,8 @@
 			</div>
 		</a>
 		<div class="stat-card no-link">
-			<div class="stat-label">Resolved This Month</div>
-			<div class="stat-value">{data.stats.resolvedThisMonth}</div>
+			<div class="stat-label">Closed This Month</div>
+			<div class="stat-value">{data.stats.closedThisMonth}</div>
 			<div class="stat-sub">
 				of {data.stats.totalCases} total cases
 			</div>
@@ -219,7 +208,7 @@
 						{#each data.recentCases as c (c.Id)}
 							<tr
 								class:clickable={!!c.localStoreId}
-								class:row-waiting={isWaitingOnClient(c.Status)}
+								class:row-waiting={isWaitingOnClientCase(c)}
 								on:click={() => {
 									if (c.localStoreId) location.assign(`/stores/${c.localStoreId}/issues/${c.Id}`);
 								}}
@@ -227,12 +216,12 @@
 								<td>
 									<div class="case-num">{c.CaseNumber}</div>
 									<div class="case-sub">{c.recordTypeName ?? c.Subject ?? '—'}</div>
-									<CaseStepsCell steps={c.steps} closed={/closed|resolved/i.test(c.Status)} />
+									<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 								</td>
 								<td>{c.storeName ?? '—'}</td>
 								<td class="muted-small">{c.orderId ?? '—'}</td>
 								<td class="muted-small">{c.asin ?? '—'}</td>
-								<td><span class={`badge ${badgeClass(c.Status)}`}>{c.Status}</span></td>
+								<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 								<td class="muted-small">{fmtRelative(c.LastModifiedDate)}</td>
 							</tr>
 						{/each}
@@ -416,11 +405,7 @@
 		display: inline-block; padding: 3px 10px;
 		font-size: 11px; font-weight: 700; border-radius: 12px;
 	}
-	.badge-orange { background: #fff1de; color: #b45309; }
 	.badge-blue   { background: #dbeafe; color: #1d4ed8; }
-	.badge-yellow { background: #fef3c7; color: #92400e; }
-	.badge-green  { background: #d1fae5; color: #047857; }
-	.badge-red    { background: #fee2e2; color: #b91c1c; }
 	.badge-grey   { background: #e5e7eb; color: #374151; }
 
 	/* ── Activity (Latest Comments) ──────────────────────── */

@@ -16,6 +16,7 @@
  *
  * SP-API reconnect is a plain link to /auth/spapi?store=<id>.
  */
+import { isClosedCase } from '$lib/cases/case-status';
 import { syncStoreAccessToSalesforce } from '$lib/server/salesforce/store-access';
 import { fail, redirect, error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -216,7 +217,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const casesError = casesResult && !casesResult.ok ? casesResult.error : null;
 	// Outstanding steps (documents + onboarding info) for the cases still open.
 	const stepsByCase = await getCaseSteps(
-		cases.filter((c) => !/closed|resolved/i.test(c.Status)).map((c) => c.Id)
+		cases.filter((c) => !isClosedCase(c)).map((c) => c.Id)
 	);
 	const casesWithSteps = cases.map((c) => ({ ...c, steps: stepsByCase.get(c.Id) }));
 

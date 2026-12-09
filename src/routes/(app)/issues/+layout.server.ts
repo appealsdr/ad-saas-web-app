@@ -20,7 +20,8 @@ import { sql } from '$lib/server/db';
 import { getCaseSteps } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
 import { ISSUES_DEPENDENCY } from '$lib/cases/refresh';
-import { isResolved, type IssueRow } from '$lib/cases/case-list';
+import type { IssueRow } from '$lib/cases/case-list';
+import { isClosedCase } from '$lib/cases/case-status';
 import type { CaseView } from '$lib/cases/case-views';
 import { listCaseViews } from '$lib/server/cases/case-views';
 import { listAccountCases } from '$lib/server/cases/account-cases';
@@ -62,7 +63,7 @@ async function loadIssues(userId: string) {
 	}
 
 	const stepsByCase = await getCaseSteps(
-		result.issues.filter((c) => !isResolved(c.Status)).map((c) => c.Id)
+		result.issues.filter((c) => !isClosedCase(c)).map((c) => c.Id)
 	);
 	const issues: IssueRow[] = result.issues.map((c) => ({ ...c, steps: stepsByCase.get(c.Id) }));
 

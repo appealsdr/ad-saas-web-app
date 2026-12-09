@@ -5,9 +5,12 @@
  * $lib/server/cases/case-export-files.ts.
  *
  * Rows are chosen exactly as the Cases page chooses them: the same view, unsaved filter
- * changes (`status=` / `types=`) and search, read from the list's own URL query.
+ * changes (`status=` / `types=` / `sfstatus=`) and search, read from the list's own URL
+ * query. Statuses read as the list shows them (case-status: group label, never the raw
+ * Salesforce value).
  */
 import type { IssueRow } from './case-list';
+import { caseStatusBadge } from './case-status';
 import {
 	ALL_COLUMNS,
 	CASE_COLUMNS,
@@ -174,7 +177,8 @@ export function selectExportRows<T extends Selectable>(
 
 export type ExportRow = Pick<
 	IssueRow,
-	'CaseNumber' | 'Subject' | 'orderId' | 'asin' | 'recordTypeName' | 'Status' | 'CreatedDate' | 'LastModifiedDate' | 'storeName' | 'localStoreId'
+	| 'CaseNumber' | 'Subject' | 'orderId' | 'asin' | 'recordTypeName' | 'Status' | 'isClosed'
+	| 'CreatedDate' | 'LastModifiedDate' | 'storeName' | 'localStoreId'
 >;
 
 /** A cell: text, or a calendar date (in the export's time zone). */
@@ -211,7 +215,7 @@ export function exportCell(c: ExportRow, column: CaseColumnId, timeZone: string)
 		case 'orderId': return text(c.orderId);
 		case 'asin': return text(c.asin);
 		case 'service': return text(c.recordTypeName);
-		case 'status': return text(c.Status);
+		case 'status': return text(caseStatusBadge(c).label);
 		case 'opened': return { kind: 'date', date: dateInZone(c.CreatedDate, timeZone) };
 		case 'modified': return { kind: 'date', date: dateInZone(c.LastModifiedDate, timeZone) };
 		case 'store': return text(c.localStoreId && c.storeName ? c.storeName : 'Unlinked store');
@@ -232,7 +236,7 @@ export function csvField(value: string): string {
 }
 
 /** UTF-8 byte-order mark: lets Excel detect the encoding. */
-export const CSV_BOM = '﻿';
+export const CSV_BOM = '\uFEFF';
 
 /** RFC 4180 CSV (CRLF line ends) with a BOM: header row, then one row per case. */
 export function buildCsv(rows: readonly ExportRow[], columns: readonly CaseColumnId[], timeZone: string): string {
@@ -250,6 +254,7 @@ export function describeExport(sel: Pick<ExportSelection<unknown>, 'view' | 'fil
 }[] {
 	const viewKind = sel.view.kind === 'system' ? 'standard view' : sel.view.kind === 'shared' ? 'shared view' : 'personal view';
 	const statuses = sel.filters.statuses.length ? sel.filters.statuses.map(statusGroupLabel).join(', ') : 'Any';
+	const exact = sel.filters.sfStatuses.length ? sel.filters.sfStatuses.join(', ') : 'Any';
 	const services = sel.filters.recordTypes.length ? sel.filters.recordTypes.join(', ') : 'Any';
 	const records = sel.selectedOnly
 		? `${sel.count} selected of ${sel.inView} in the view`
@@ -257,6 +262,7 @@ export function describeExport(sel: Pick<ExportSelection<unknown>, 'view' | 'fil
 	return [
 		{ label: 'View', value: `${sel.view.name} (${viewKind})` },
 		{ label: 'Status', value: statuses },
+		{ label: 'Detailed status', value: exact },
 		{ label: 'Service', value: services },
 		{ label: 'Search', value: sel.query.trim() ? `“${sel.query.trim()}”` : 'None' },
 		{ label: 'Records', value: records }

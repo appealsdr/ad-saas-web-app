@@ -1,16 +1,10 @@
 <script lang="ts">
 	/** The full Cases table. Rows open the canonical case page. */
 	import { goto } from '$app/navigation';
-	import Badge from '$lib/components/ui/Badge.svelte';
+	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
-	import {
-		canonicalCaseHref,
-		fmtDateShort,
-		isResolved,
-		isWaitingOnClient,
-		statusVariant,
-		type IssueRow
-	} from '$lib/cases/case-list';
+	import { canonicalCaseHref, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
+	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { ALL_COLUMNS, CASE_COLUMNS, type CaseColumnId } from '$lib/cases/case-views';
 
 	export let cases: IssueRow[] = [];
@@ -64,7 +58,7 @@
 				{@const href = canonicalCaseHref(c)}
 				<tr
 					class:clickable={!!href}
-					class:row-waiting={isWaitingOnClient(c.Status)}
+					class:row-waiting={isWaitingOnClientCase(c)}
 					class:selected={c.Id === selectedId}
 					class:checked={checked?.has(c.Id)}
 					aria-current={c.Id === selectedId ? 'true' : undefined}
@@ -95,7 +89,7 @@
 						{:else if col.id === 'subject'}
 							<td class="subject">
 								{c.Subject ?? '—'}
-								<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
+								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
 						{:else if col.id === 'orderId'}
 							<td class="ref">{c.orderId ?? '—'}</td>
@@ -104,7 +98,7 @@
 						{:else if col.id === 'service'}
 							<td>{c.recordTypeName ?? '—'}</td>
 						{:else if col.id === 'status'}
-							<td><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></td>
+							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 						{:else if col.id === 'opened'}
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 						{:else if col.id === 'modified'}

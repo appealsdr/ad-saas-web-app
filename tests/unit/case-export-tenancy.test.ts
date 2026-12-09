@@ -68,6 +68,13 @@ describe('cases export tenant check', () => {
 		expect(text).not.toContain('Case of B');
 	});
 
+	it('uses the list\'s status labels and its Detailed status filter', async () => {
+		const text = await (await exportAs('user-a', { columns: ['number', 'status'] })).text();
+		expect(text).toContain('00000001,Open\r\n');
+		expect((await exportAs('user-a', { list: 'v=open&sfstatus=Waiting on Client' })).status).toBe(422);
+		expect((await exportAs('user-a', { list: 'v=open&sfstatus=new' })).status).toBe(200);
+	});
+
 	it('never uses another account\'s view', async () => {
 		expect((await exportAs('user-a', { list: 'v=view-b' })).status).toBe(404);
 		expect((await exportAs('user-b', { list: 'v=view-b' })).status).toBe(200);
