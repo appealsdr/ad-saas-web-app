@@ -13,6 +13,7 @@
  *      (only when SPAPI_MONITOR_SYNC_SALESFORCE and not dry run). A Salesforce
  *      Flow on that object alerts the account team when Event = Lost.
  */
+import { syncStoreAccessToSalesforce } from '../salesforce/store-access';
 import { sql } from '../db';
 import { logError, describeError } from '../error_log';
 import { fetchMarketplaceParticipations } from '../spapi';
@@ -160,8 +161,10 @@ export async function checkStore(ctx: JobContext, store: MonitoredStore): Promis
 	if (!canAffectCustomers(ctx.cfg)) return;
 	if (t.health === 'lost') {
 		await sql`UPDATE stores SET spapi_status = 'error', spapi_last_error = ${`Connection lost: ${t.error ?? t.errorCode ?? 'unknown'}`.slice(0, 1000)} WHERE id = ${store.id}`;
+		if (store.spapiStatus !== 'error') await syncStoreAccessToSalesforce(store.id);
 	} else if (t.health === 'healthy' && store.spapiStatus === 'error') {
 		await sql`UPDATE stores SET spapi_status = 'connected', spapi_last_error = NULL WHERE id = ${store.id}`;
+		await syncStoreAccessToSalesforce(store.id);
 	}
 }
 

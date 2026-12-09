@@ -1,5 +1,5 @@
 /**
- * Browser (desktop) notifications for items that arrive while the tab is hidden.
+ * Browser (desktop) notifications for items that arrive while the user is not looking at the app.
  * Opt-in: needs the browser's permission and the in-app switch. The switch is kept
  * per user, so someone else signing in on the same browser starts with it off —
  * notifications include message text.
@@ -79,17 +79,31 @@ export async function enableDesktopNotifications(): Promise<void> {
 	syncDesktopStatus();
 }
 
+/** For checking the computer's own settings. False when notifications are not on or cannot be created. */
+export function sendTestNotification(): boolean {
+	if (syncDesktopStatus() !== 'on') return false;
+	return show('Test notification', { body: 'Desktop alerts from Appeals Doctor work.', tag: `desktop-notifications-test-${Date.now()}` }) !== null;
+}
+
 export function disableDesktopNotifications(): void {
 	writeSwitch(false);
 	syncDesktopStatus();
 }
 
-/** Shows one notification per item, only while the tab is hidden (otherwise the in-app pop-up covers it). */
+/**
+ * Whether the user is looking at the app. A window behind another app, or on a second screen,
+ * stays "visible" to the browser, so focus has to be checked too.
+ */
+export function isUserWatching(doc: Pick<Document, 'visibilityState' | 'hasFocus'>): boolean {
+	return doc.visibilityState === 'visible' && doc.hasFocus();
+}
+
+/** Shows one notification per item, only while the user is away (otherwise the in-app pop-up covers it). */
 export function showDesktopNotifications(
 	items: NotificationItem[],
-	opts: { isHidden: boolean; onOpen: (href: string) => void }
+	opts: { isAway: boolean; onOpen: (href: string) => void }
 ): void {
-	if (syncDesktopStatus() !== 'on' || !opts.isHidden) return;
+	if (syncDesktopStatus() !== 'on' || !opts.isAway) return;
 	for (const item of items) {
 		// The tag makes several open tabs share one notification per item.
 		const shown = show(item.title, {

@@ -28,6 +28,7 @@ export interface AccountListRow {
 	spapi_connected_count: number;
 	/** Stores not connected that have status 'error' or a last error. */
 	spapi_error_count: number;
+	spn_granted_count: number;
 	onboarding_completed: boolean;
 	sfdc_account_id: string | null;
 	created_at: Date;
@@ -40,6 +41,7 @@ export interface AccountListQuery {
 	onboarding?: 'complete' | 'incomplete' | '';
 	/** connected = at least one connected store; not_connected = none (or no stores); error = at least one store in error. */
 	spapi?: 'connected' | 'not_connected' | 'error' | '';
+	spn?: 'granted' | 'not_granted' | '';
 	sort?: AccountSort;
 	dir?: 'asc' | 'desc';
 	page?: number;
@@ -54,6 +56,7 @@ export function parseAccountListQuery(params: URLSearchParams): Required<Account
 		q: (params.get('q') ?? '').trim().slice(0, 200),
 		onboarding,
 		spapi,
+		spn: (['granted', 'not_granted'] as const).find((s) => s === params.get('spn')) ?? '',
 		sort,
 		dir: params.get('dir') === 'asc' ? 'asc' : 'desc',
 		page: parsePage(params.get('page')),
@@ -82,9 +85,13 @@ export async function listAccounts(query: Required<AccountListQuery>) {
 					? sql`AND ${anyStore(storeInError)}`
 					: sql``;
 
+	const anySpn = anyStore(sql`s.spn_access_granted IS TRUE`);
+	const spn = query.spn === 'granted' ? sql`AND ${anySpn}` : query.spn === 'not_granted' ? sql`AND NOT ${anySpn}` : sql``;
+
 	const where = sql`
 		WHERE (${onb}::boolean IS NULL OR a.onboarding_completed = ${onb})
 		${spapi}
+		${spn}
 		AND (${q === ''} OR a.name ILIKE ${like}
 		     OR a.email ILIKE ${like}
 		     OR a.sfdc_account_id ILIKE ${like}
@@ -113,6 +120,7 @@ export async function listAccounts(query: Required<AccountListQuery>) {
 		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id)::int AS store_count,
 		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id AND ${storeConnected})::int AS spapi_connected_count,
 		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id AND ${storeInError})::int AS spapi_error_count,
+		       (SELECT count(*) FROM stores s WHERE s.account_id = a.id AND s.spn_access_granted IS TRUE)::int AS spn_granted_count,
 		       a.onboarding_completed, a.sfdc_account_id, a.created_at, la.last_activity_at
 		FROM accounts a
 		LEFT JOIN (
@@ -187,13 +195,14 @@ export async function getMcpEnabled(accountId: string): Promise<boolean> {
 
 export async function accountSummary(accountId: string) {
 	const [r] = await sql<
-		{ users: number; active_users: number; stores: number; connected_stores: number; contracts: number; owner_email: string | null }[]
+		{ users: number; active_users: number; stores: number; connected_stores: number; spn_stores: number; contracts: number; owner_email: string | null }[]
 	>`
 		SELECT
 			(SELECT count(*) FROM users WHERE account_id = ${accountId})::int AS users,
 			(SELECT count(*) FROM users WHERE account_id = ${accountId} AND is_active)::int AS active_users,
 			(SELECT count(*) FROM stores WHERE account_id = ${accountId})::int AS stores,
 			(SELECT count(*) FROM stores WHERE account_id = ${accountId} AND spapi_status = 'connected')::int AS connected_stores,
+			(SELECT count(*) FROM stores WHERE account_id = ${accountId} AND spn_access_granted IS TRUE)::int AS spn_stores,
 			(SELECT count(*) FROM service_contracts WHERE account_id = ${accountId})::int AS contracts,
 			(SELECT email FROM users WHERE account_id = ${accountId} AND role = 'owner' ORDER BY created_at, id LIMIT 1) AS owner_email
 	`;
@@ -243,12 +252,13 @@ export function listAccountStores(accountId: string) {
 			id: string; name: string; marketplaces: string | null; seller_id: string | null; country: string | null;
 			store_email: string | null; sfdc_store_id: string | null; spapi_status: string;
 			spapi_connected_at: Date | null; spapi_last_error: string | null; spapi_access_token_expires_at: Date | null;
+			spn_access_granted: boolean | null; spn_access_updated_at: Date | null;
 			active_service_contract_id: string | null; poc_name: string | null; poc_email: string | null; created_at: Date;
 		}[]
 	>`
 		SELECT s.id, s.name, s.marketplaces, s.seller_id, s.country, s.store_email, s.sfdc_store_id,
 		       s.spapi_status, s.spapi_connected_at, s.spapi_last_error, s.spapi_access_token_expires_at,
-		       s.active_service_contract_id,
+		       s.spn_access_granted, s.spn_access_updated_at, s.active_service_contract_id,
 		       NULLIF(trim(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')), '') AS poc_name,
 		       c.email AS poc_email, s.created_at
 		FROM stores s

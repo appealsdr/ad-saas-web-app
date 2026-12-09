@@ -24,7 +24,7 @@ export const load: PageServerLoad = async (event) => {
 	]);
 	return {
 		links: { sfdcAccountId: account.sfdc_account_id, stripeCustomerId: account.stripe_customer_id },
-		stores: stores.map((s) => ({ id: s.id, name: s.name, sfdc: s.sfdc_store_id, status: s.spapi_status, connectedAt: s.spapi_connected_at, lastError: s.spapi_last_error })),
+		stores: stores.map((s) => ({ id: s.id, name: s.name, sfdc: s.sfdc_store_id, status: s.spapi_status, connectedAt: s.spapi_connected_at, lastError: s.spapi_last_error, spnGranted: s.spn_access_granted === true })),
 		syncState,
 		syncErrors,
 		localAsOf: new Date().toISOString(),

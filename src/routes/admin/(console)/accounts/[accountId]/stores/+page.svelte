@@ -15,7 +15,7 @@
 	};
 	const spKey = (s: Store) => (s.spapi_status === 'connected' ? 'connected' : s.spapi_status === 'error' || s.spapi_last_error ? 'error' : 'disconnected');
 	const SF = { synced: ['Synced', '#DCFCE7', '#15803d'], not_in_sf: ['Not in Salesforce', '#FEE2E2', '#b91c1c'], unknown: ['Unknown', '#FEF3C7', '#92400e'] } as const;
-	const FILTERS = [['all', 'All'], ['connected', 'Connected'], ['disconnected', 'Disconnected'], ['error', 'Error'], ['sf', 'Not in Salesforce']] as const;
+	const FILTERS = [['all', 'All'], ['connected', 'Connected'], ['disconnected', 'Disconnected'], ['error', 'Error'], ['spn', 'SPN granted'], ['sf', 'Not in Salesforce']] as const;
 
 	let filter: (typeof FILTERS)[number][0] = 'all';
 	let search = '';
@@ -25,7 +25,7 @@
 	$: sfList = data.sfStores.stores ?? [];
 
 	$: base = `/admin/accounts/${$page.params.accountId}`;
-	const matches = (s: Store, f: string) => f === 'all' || (f === 'sf' ? s.sfState !== 'synced' : spKey(s) === f);
+	const matches = (s: Store, f: string) => f === 'all' || (f === 'sf' ? s.sfState !== 'synced' : f === 'spn' ? s.spn_access_granted === true : spKey(s) === f);
 	$: count = (f: string) => data.stores.filter((s) => matches(s, f)).length;
 	$: list = data.stores.filter((s) => {
 		const q = search.trim().toLowerCase();
@@ -103,7 +103,7 @@
 		<div class="adm-table-wrap">
 			<table class="adm-table">
 				<caption class="adm-sr">Stores</caption>
-				<thead><tr><th scope="col">Store</th><th scope="col">Marketplaces</th><th scope="col">Seller ID</th><th scope="col">Point of contact</th><th scope="col">Persisted SP-API</th><th scope="col">Salesforce store</th><th scope="col">Record</th></tr></thead>
+				<thead><tr><th scope="col">Store</th><th scope="col">Marketplaces</th><th scope="col">Seller ID</th><th scope="col">Point of contact</th><th scope="col">Persisted SP-API</th><th scope="col">SPN access</th><th scope="col">Salesforce store</th><th scope="col">Record</th></tr></thead>
 				<tbody>
 					{#each list as s (s.id)}
 						{@const sp = SP[spKey(s)]}
@@ -123,6 +123,10 @@
 								<span class="chip" style="background:{sp[1]};color:{sp[2]}">{sp[0]}</span>
 								<div class="adm-muted">{s.spapi_connected_at ? 'since ' + fmt(s.spapi_connected_at) : 'Not connected'}</div>
 								{#if s.spapi_last_error}<div style="color:var(--red)">Last error: {s.spapi_last_error}</div>{/if}
+							</td>
+							<td>
+								<span class="chip" style="background:{s.spn_access_granted ? '#DCFCE7' : '#F1F5F9'};color:{s.spn_access_granted ? '#15803d' : '#475569'}">{s.spn_access_granted ? 'Granted' : 'Not granted'}</span>
+								{#if s.spn_access_granted && s.spn_access_updated_at}<div class="adm-muted">confirmed {fmt(s.spn_access_updated_at)}</div>{/if}
 							</td>
 							<td>
 								<span class="chip" style="background:{sf[1]};color:{sf[2]}" title={s.sfState === 'synced' ? 'This record exists in Salesforce.' : s.sfdc_store_id ? 'The stored link points to a record Salesforce no longer has.' : 'Never created in Salesforce.'}>{sf[0]}</span>

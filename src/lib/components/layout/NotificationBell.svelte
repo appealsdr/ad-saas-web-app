@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 
 	import { notifications, refreshNotifications } from '$stores/notifications';
+	import NotificationHelp from './NotificationHelp.svelte';
 	import {
 		desktopStatus,
 		disableDesktopNotifications,
@@ -10,6 +11,7 @@
 	} from '$lib/notifications/desktop';
 
 	let open = false;
+	let showHelp = false;
 	$: ({ items, total, loading, error } = $notifications);
 
 	const load = refreshNotifications;
@@ -24,6 +26,17 @@
 
 	function close() {
 		open = false;
+	}
+
+	function openHelp() {
+		showHelp = true;
+		close();
+	}
+
+	// Asks for permission straight from the click (browsers require that), with the guide behind the question.
+	function enable() {
+		void enableDesktopNotifications();
+		openHelp();
 	}
 
 	function handleWindowClick(e: MouseEvent) {
@@ -70,19 +83,25 @@
 			{/if}
 			{#if $desktopStatus === 'off'}
 				<div class="notif-desktop">
-					<button type="button" on:click|stopPropagation={enableDesktopNotifications}>Enable desktop notifications</button>
+					<button type="button" on:click|stopPropagation={enable}>Enable desktop notifications</button>
 				</div>
 			{:else if $desktopStatus === 'on'}
 				<div class="notif-desktop">
 					Desktop notifications are on.
 					<button type="button" on:click|stopPropagation={disableDesktopNotifications}>Turn off</button>
+					· <button type="button" on:click|stopPropagation={openHelp}>Setup help</button>
 				</div>
 			{:else if $desktopStatus === 'blocked'}
-				<div class="notif-desktop">Desktop notifications are blocked. Allow them in your browser's site settings.</div>
+				<div class="notif-desktop">
+					Desktop notifications are blocked.
+					<button type="button" on:click|stopPropagation={openHelp}>How to allow them</button>
+				</div>
 			{/if}
 			<a class="notif-more" href="/dashboard" on:click={close}>View more →</a>
 		</div>
 	{/if}
+
+	{#if showHelp}<NotificationHelp on:close={() => (showHelp = false)} />{/if}
 </div>
 
 <style>

@@ -9,6 +9,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 	messages: 'Messages',
 	subscription: 'Subscription & plans',
 	stores: 'Stores',
+	spn: 'SPN access',
 	issues: 'Cases',
 	cases: 'Cases',
 	payments: 'Payments',

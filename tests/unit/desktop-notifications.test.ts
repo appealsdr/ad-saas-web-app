@@ -27,9 +27,9 @@ describe('desktop notifications', () => {
 	const focus = vi.fn();
 	const onOpen = vi.fn();
 	const status = () => get(mod.desktopStatus);
-	const arrive = (isHidden = true) => {
+	const arrive = (isAway = true) => {
 		FakeNotification.shown = [];
-		mod.showDesktopNotifications([item], { isHidden, onOpen });
+		mod.showDesktopNotifications([item], { isAway, onOpen });
 		return FakeNotification.shown;
 	};
 
@@ -56,7 +56,7 @@ describe('desktop notifications', () => {
 		FakeNotification.permission = 'granted';
 		expect(arrive()).toEqual([]);
 	});
-	it('shows the message text for a hidden tab and opens the item on click', async () => {
+	it('shows the message text to a user who is away and opens the item on click', async () => {
 		await mod.enableDesktopNotifications();
 		const [n] = arrive();
 		expect(n.title).toBe('New message from Sam');
@@ -65,9 +65,16 @@ describe('desktop notifications', () => {
 		expect(focus).toHaveBeenCalled();
 		expect(onOpen).toHaveBeenCalledWith('/issues');
 	});
-	it('leaves a visible tab to the in-app pop-up', async () => {
+	it('leaves a watched tab to the in-app pop-up', async () => {
 		await mod.enableDesktopNotifications();
 		expect(arrive(false)).toEqual([]);
+	});
+	it('sends a test notification only while on', async () => {
+		FakeNotification.shown = [];
+		expect(mod.sendTestNotification()).toBe(false);
+		await mod.enableDesktopNotifications();
+		expect(mod.sendTestNotification()).toBe(true);
+		expect(FakeNotification.shown.at(-1)?.title).toBe('Test notification');
 	});
 	it('can be turned off again', async () => {
 		await mod.enableDesktopNotifications();
@@ -92,6 +99,27 @@ describe('desktop notifications', () => {
 		vi.stubGlobal('Notification', Object.assign(function () { throw new TypeError('Illegal constructor'); }, { permission: 'granted' }));
 		await mod.enableDesktopNotifications();
 		expect(status()).toBe('unsupported');
+	});
+});
+
+describe('whether the user is watching', () => {
+	it('needs the tab to be visible and the window focused', async () => {
+		const { isUserWatching } = await import('../../src/lib/notifications/desktop');
+		const watching = (visibilityState: DocumentVisibilityState, focused: boolean) =>
+			isUserWatching({ visibilityState, hasFocus: () => focused });
+		expect(watching('visible', true)).toBe(true);
+		expect(watching('visible', false)).toBe(false); // behind another app or on a second screen
+		expect(watching('hidden', false)).toBe(false);
+	});
+});
+
+describe('setup help', () => {
+	it('opens the guide that matches the browser and computer', async () => {
+		const { detectPlatform } = await import('../../src/lib/notifications/help');
+		const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ';
+		expect(detectPlatform(`${mac}Version/18.0 Safari/605.1.15`)).toBe('safari-mac');
+		expect(detectPlatform(`${mac}Chrome/140.0 Safari/537.36`)).toBe('chrome-mac');
+		expect(detectPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0 Safari/537.36')).toBe('chrome-windows');
 	});
 });
 
