@@ -16,6 +16,7 @@
 	import { tick, onMount, createEventDispatcher } from 'svelte';
 	import RichTextEditor from '$components/ui/RichTextEditor.svelte';
 	import type { AppMessage, ConversationData } from '$lib/types/app-message';
+	import { isUserWatching } from '$lib/notifications/desktop';
 	import {
 		replyCounts,
 		filterMessages,
@@ -136,9 +137,11 @@
 		await postRead(m.Id);
 	}
 
-	// ── Auto-read: thread on screen (and tab visible) for a moment → mark unread as read ──
+	// ── Auto-read: thread on screen while the user is looking at the app → mark unread as read ──
+	// "Looking" needs window focus too: a window behind another app or on a second screen stays
+	// "visible", and reading there would mark messages read before any notification announced them.
 	let threadVisible = false;
-	let tabVisible = true;
+	let watching = false;
 	let autoTimer: ReturnType<typeof setTimeout> | undefined;
 	function watchVisible(node: HTMLElement) {
 		if (typeof IntersectionObserver === 'undefined') {
@@ -149,8 +152,8 @@
 		io.observe(node);
 		return { destroy: () => io.disconnect() };
 	}
-	function onVisibility() {
-		tabVisible = document.visibilityState === 'visible';
+	function onWatchChange() {
+		watching = isUserWatching(document);
 	}
 	async function runAutoRead() {
 		const batch = unreadList.slice();
@@ -162,7 +165,7 @@
 	}
 	$: if (typeof window !== 'undefined') {
 		clearTimeout(autoTimer);
-		if (autoRead && threadVisible && tabVisible && conversation?.available && unreadCount > 0) {
+		if (autoRead && threadVisible && watching && conversation?.available && unreadCount > 0) {
 			autoTimer = setTimeout(runAutoRead, 1500);
 		}
 	}
@@ -245,9 +248,14 @@
 	}
 	onMount(() => {
 		scrollToLatest();
-		document.addEventListener('visibilitychange', onVisibility);
+		onWatchChange();
+		document.addEventListener('visibilitychange', onWatchChange);
+		window.addEventListener('focus', onWatchChange);
+		window.addEventListener('blur', onWatchChange);
 		return () => {
-			document.removeEventListener('visibilitychange', onVisibility);
+			document.removeEventListener('visibilitychange', onWatchChange);
+			window.removeEventListener('focus', onWatchChange);
+			window.removeEventListener('blur', onWatchChange);
 			clearTimeout(autoTimer);
 		};
 	});
