@@ -24,6 +24,7 @@
  * signed-in user's account AND the Case's Store__c equals that store's
  * sfdc_store_id. A required-file slot must additionally belong to that Case.
  */
+import { isWaitingOnClientCase } from '$lib/cases/case-status';
 import { fail, redirect, error, type RequestEvent } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -323,7 +324,7 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 	});
 
 	// What still blocks "Notify technician"; only a waiting case shows that button.
-	const waiting = caseResult.record.Status?.trim().toLowerCase() === 'waiting on client';
+	const waiting = isWaitingOnClientCase(caseResult.record);
 	const clientTodo = waiting ? await getClientTodo(caseId, ctx) : [];
 
 	return {

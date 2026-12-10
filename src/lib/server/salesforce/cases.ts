@@ -55,6 +55,11 @@ export interface CaseSummary {
 	CaseNumber: string;
 	Subject: string | null;
 	Status: string;
+	/**
+	 * Case.IsClosed. How a status shows is decided by $lib/cases/case-status; this
+	 * only matters for a status that table doesn't list (e.g. "Archived").
+	 */
+	isClosed?: boolean;
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
@@ -81,6 +86,7 @@ interface CaseRow {
 	CaseNumber: string;
 	Subject: string | null;
 	Status: string;
+	IsClosed?: boolean;
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
@@ -126,7 +132,7 @@ export async function listCasesForStores(
 	}
 	const literals = soqlList(storeIds);
 	const soql = `
-		SELECT Id, CaseNumber, Subject, Status, Priority,
+		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
 		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c,
 		       ${CASE_STORE_FIELD}
 		FROM Case
@@ -145,6 +151,7 @@ export async function listCasesForStores(
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
 				Status: r.Status,
+				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
@@ -176,7 +183,7 @@ export async function listCasesForStore(
 ): Promise<{ ok: true; cases: CaseSummary[] } | { ok: false; error: string }> {
 	if (!isSalesforceId(sfdcStoreId)) return { ok: true, cases: [] };
 	const soql = `
-		SELECT Id, CaseNumber, Subject, Status, Priority,
+		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
 		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} = ${soqlString(sfdcStoreId)}
@@ -191,6 +198,7 @@ export async function listCasesForStore(
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
 				Status: r.Status,
+				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
@@ -222,7 +230,7 @@ export async function fetchCase(
 	context: { userId?: string; accountId?: string } = {}
 ): Promise<{ ok: true; record: CaseDetail } | { ok: false; error: string; notFound?: boolean }> {
 	const fields = [
-		'Id', 'CaseNumber', 'Subject', 'Status', 'Priority',
+		'Id', 'CaseNumber', 'Subject', 'Status', 'IsClosed', 'Priority',
 		'CreatedDate', 'LastModifiedDate', 'Description', 'Origin',
 		'Type', 'AccountId', 'ContactId', 'OwnerId', 'Estimated_Revenue_at_Risk__c', 'Order_ID__c', 'ASIN__c'
 	];
@@ -245,6 +253,7 @@ export async function fetchCase(
 				CaseNumber: row.CaseNumber,
 				Subject: row.Subject,
 				Status: row.Status,
+				isClosed: row.IsClosed === true,
 				Priority: row.Priority,
 				CreatedDate: row.CreatedDate,
 				LastModifiedDate: row.LastModifiedDate,
