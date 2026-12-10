@@ -3,8 +3,9 @@
  *
  * Tenant rule: the cases come from listAccountCases (the same query as the Cases list:
  * only the user's account's stores), and the view from the views the user can see. The
- * browser sends the list's URL query and, optionally, the ticked case ids; ids are only
- * ever used to narrow that list, so another account's case can never be included.
+ * browser sends the list's URL query and, optionally, the ticked case ids and Opened /
+ * Closed date ranges; both only ever narrow that list, so another account's case can never
+ * be included.
  */
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -37,11 +38,15 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const [views, cases] = await Promise.all([listCaseViews(accountId, userId), listAccountCases(accountId, userId)]);
 	if (!cases.ok) throw error(502, 'Could not load cases from Salesforce. Please try again.');
 
-	const selection = selectExportRows(cases.issues, allViews(views), new URLSearchParams(req.list), req.ids);
+	const timeZone = req.timeZone ?? 'UTC';
+	const selection = selectExportRows(cases.issues, allViews(views), new URLSearchParams(req.list), {
+		ids: req.ids,
+		dates: req.dates,
+		timeZone
+	});
 	if (!selection.ok) throw error(selection.status, selection.error);
 	const sel = selection.value;
 
-	const timeZone = req.timeZone ?? 'UTC';
 	const now = new Date();
 	const doc = {
 		rows: sel.rows,
