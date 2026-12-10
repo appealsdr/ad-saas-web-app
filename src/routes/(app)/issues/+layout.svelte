@@ -55,8 +55,8 @@
 	} from '$lib/cases/case-views';
 	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
 	import { refreshCaseData } from '$lib/cases/refresh-client';
-	import { exportFormat, exportListQuery, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
-	import { downloadCaseExport } from '$lib/cases/case-export-client';
+	import { exportFormat, exportListQuery, hasDateRanges, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
+	import { browserTimeZone, downloadCaseExport } from '$lib/cases/case-export-client';
 	import type { LayoutData } from './$types';
 
 	export let data: LayoutData;
@@ -227,6 +227,8 @@
 	let checked = new Set<string>();
 	let exportOpen = false;
 	let exportInitialFormat: ExportFormat = 'pdf';
+	/** The dialog counts, and the server reads, the date ranges in this time zone. */
+	let exportTimeZone = 'UTC';
 	const FORMAT_KEY = 'cases:export-format:v1';
 
 	/** Ticks follow the list: a case that leaves it is unticked. */
@@ -254,24 +256,26 @@
 		} catch {
 			/* ignore */
 		}
+		exportTimeZone = browserTimeZone();
 		exportOpen = true;
 	}
 	async function runExport(choice: ExportChoice): Promise<string | null> {
 		const ids = choice.selectedOnly ? checkedIds : undefined;
-		const err = await downloadCaseExport({
+		const res = await downloadCaseExport({
 			format: choice.format,
 			list: exportListQuery($page.url.searchParams, { viewId: activeView.id, query }),
 			columns: choice.columns,
 			...(ids ? { ids } : {}),
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+			...(hasDateRanges(choice.dates) ? { dates: choice.dates } : {}),
+			timeZone: exportTimeZone
 		});
-		if (err) return err;
+		if (!res.ok) return res.error;
 		try {
 			storage().setItem(FORMAT_KEY, choice.format);
 		} catch {
 			/* ignore */
 		}
-		const n = ids ? ids.length : visible.length;
+		const n = res.count ?? (ids ? ids.length : visible.length);
 		announcement = `Exported ${n} case${n === 1 ? '' : 's'} as ${exportFormat(choice.format).label}.`;
 		if (choice.saveColumns && activeView.editable) {
 			// Every field of the view as it is, only the columns changed.
@@ -478,8 +482,9 @@
 {#if exportOpen}
 	<CaseExportDialog
 		view={activeView}
-		viewCount={visible.length}
-		checkedCount={checkedIds.length}
+		cases={visible}
+		{checkedIds}
+		timeZone={exportTimeZone}
 		canCheck={view === 'table'}
 		initialFormat={exportInitialFormat}
 		onExport={runExport}

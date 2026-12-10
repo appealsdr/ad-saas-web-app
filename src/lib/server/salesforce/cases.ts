@@ -63,6 +63,8 @@ export interface CaseSummary {
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
+	/** Case.ClosedDate; null while open, and on some closed cases (older imported ones). Set by listCasesForStores. */
+	ClosedDate?: string | null;
 	recordTypeName: string | null;
 	/** Order_ID__c */
 	orderId: string | null;
@@ -90,6 +92,7 @@ interface CaseRow {
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
+	ClosedDate?: string | null;
 	RecordType: { Name: string } | null;
 	Order_ID__c: string | null;
 	ASIN__c: string | null;
@@ -133,7 +136,7 @@ export async function listCasesForStores(
 	const literals = soqlList(storeIds);
 	const soql = `
 		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
-		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c,
+		       CreatedDate, LastModifiedDate, ClosedDate, RecordType.Name, Order_ID__c, ASIN__c,
 		       ${CASE_STORE_FIELD}
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} IN (${literals})
@@ -155,6 +158,7 @@ export async function listCasesForStores(
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
+				ClosedDate: r.ClosedDate ?? null,
 				recordTypeName: r.RecordType?.Name ?? null,
 				orderId: r.Order_ID__c ?? null,
 				asin: r.ASIN__c ?? null,

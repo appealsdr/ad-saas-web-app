@@ -41,8 +41,9 @@ describe('Export button', () => {
 });
 
 describe('CaseExportDialog', () => {
+	const twelve = Array.from({ length: 12 }, (_, i) => row(`500${i}`, `000${i}`));
 	const dialog = (over: Record<string, unknown> = {}) =>
-		html(CaseExportDialog, { view, viewCount: 12, checkedCount: 0, onExport: async () => null, onClose: () => {}, ...over });
+		html(CaseExportDialog, { view, cases: twelve, checkedIds: [], onExport: async () => null, onClose: () => {}, ...over });
 	it('offers PDF, CSV and Excel, and the view\'s columns pre-selected', () => {
 		const out = dialog();
 		for (const t of ['PDF', 'CSV', 'Excel', 'Suspensions', 'All cases in the view', '12 cases']) expect(out).toContain(t);
@@ -50,7 +51,7 @@ describe('CaseExportDialog', () => {
 		expect(on).toEqual(['Case #', 'Status']);
 	});
 	it('defaults to the ticked cases when there are some', () => {
-		const out = dialog({ checkedCount: 3 });
+		const out = dialog({ checkedIds: ['5000', '5001', '5002'] });
 		expect(out).toMatch(/<label class="card-opt[^"]*on[^"]*"[^>]*>(?:<!--[^>]*-->)*<input type="radio" name="records" value="checked"/);
 		expect(out).toMatch(/<strong[^>]*>3<\/strong> cases · 2 columns/);
 	});
@@ -58,5 +59,17 @@ describe('CaseExportDialog', () => {
 		expect(dialog()).toMatch(/value="checked"[^>]*disabled/);
 		expect(dialog()).toContain('Tick cases in the table');
 		expect(dialog({ canCheck: false })).toContain('Switch to Table');
+	});
+	it('offers optional Opened and Closed date ranges, empty by default', () => {
+		const out = dialog();
+		expect(out).toContain('Dates');
+		for (const label of ['Opened date from', 'Opened date to', 'Closed date from', 'Closed date to']) {
+			expect(out).toMatch(new RegExp(`<input[^>]*type="date"[^>]*aria-label="${label}"|<input[^>]*aria-label="${label}"[^>]*type="date"`));
+		}
+		expect(out.match(/type="date"/g)).toHaveLength(4);
+		expect(out).not.toMatch(/type="date"[^>]*value="\d/);
+		expect(out).toContain('A closed date range leaves out cases with no closed date.');
+		expect(out).not.toContain('Clear');
+		expect(out).toMatch(/<strong[^>]*>12<\/strong> cases/);
 	});
 });

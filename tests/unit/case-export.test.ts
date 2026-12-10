@@ -2,8 +2,9 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import {
-	buildCsv, csvField, dateInZone, describeExport, exportCell, exportFileName, exportListQuery, fileNameFromDisposition,
-	normalizeColumns, parseExportRequest, selectExportRows, CSV_BOM
+	buildCsv, csvField, dateInZone, dateRangeError, describeDateRange, describeExport, emptyDateRanges, exportCell, exportCounts,
+	exportFileName, exportListQuery, fileNameFromDisposition, hasDateRanges, isIsoDay, matchesDateRanges, normalizeColumns,
+	parseDateRanges, parseExportRequest, selectExportRows, CSV_BOM, type ExportDateRanges
 } from '../../src/lib/cases/case-export';
 import { buildPdf, buildXlsx, pdfText } from '../../src/lib/server/cases/case-export-files';
 import { SYSTEM_VIEWS, allViews, type CaseView } from '../../src/lib/cases/case-views';
@@ -30,7 +31,20 @@ describe('parseExportRequest', () => {
 		const r = parseExportRequest({ ...ok, ids: [ID(1), ID(1), ID(2)], timeZone: 'Europe/London' });
 		expect(r.ok && r.value).toMatchObject({ ids: [ID(1), ID(2)], timeZone: 'Europe/London' });
 	});
+	it('keeps date ranges, and treats empty ones as no limit', () => {
+		const dates = { opened: { from: '2026-11-01', to: '2026-11-30' }, closed: { from: '', to: null } };
+		const r = parseExportRequest({ ...ok, dates });
+		expect(r.ok && r.value.dates).toEqual({ opened: { from: '2026-11-01', to: '2026-11-30' }, closed: { from: null, to: null } });
+		const none = parseExportRequest({ ...ok, dates: { opened: { from: '', to: '' }, closed: {} } });
+		expect(none.ok && 'dates' in none.value).toBe(false);
+	});
 	it.each([
+		[{ ...ok, dates: { opened: { from: '2026-02-30' } } }, 'valid opened date'],
+		[{ ...ok, dates: { closed: { to: '12/01/2026' } } }, 'valid closed date'],
+		[{ ...ok, dates: { closed: { to: 20261201 } } }, 'valid closed date'],
+		[{ ...ok, dates: { opened: { from: '2026-12-02', to: '2026-12-01' } } }, 'ends before it starts'],
+		[{ ...ok, dates: 'last week' }, 'Invalid dates'],
+		[{ ...ok, dates: { opened: ['2026-12-01'] } }, 'Invalid dates'],
 		[{ ...ok, format: 'docx' }, 'PDF, CSV or Excel'],
 		[{ ...ok, columns: ['password'] }, 'columns'],
 		[{ ...ok, columns: 'number' }, 'columns'],
@@ -66,12 +80,12 @@ describe('selectExportRows', () => {
 		expect(ids(selectExportRows(issues, views, list('v=open&q=zebra')))).toEqual([ID(1)]);
 	});
 	it('exports only the ticked rows that are in the view; others (another account\'s too) are dropped', () => {
-		const r = selectExportRows(issues, views, list('v=open'), [ID(4), ID(2), 'a0S999999999999AAA', ID(1)]);
+		const r = selectExportRows(issues, views, list('v=open'), { ids: [ID(4), ID(2), 'a0S999999999999AAA', ID(1)] });
 		expect(ids(r)).toEqual([ID(1), ID(4)]);
 		expect(r.ok && r.value).toMatchObject({ selectedOnly: true, inView: 3 });
 	});
 	it('refuses a selection with nothing in the view, an empty view and an unknown view', () => {
-		expect(selectExportRows(issues, views, list('v=open'), ['a0S999999999999AAA'])).toMatchObject({ ok: false, status: 422 });
+		expect(selectExportRows(issues, views, list('v=open'), { ids: ['a0S999999999999AAA'] })).toMatchObject({ ok: false, status: 422 });
 		expect(selectExportRows(issues, views, list('v=open&q=nothing-matches'))).toMatchObject({ ok: false, status: 422 });
 		expect(selectExportRows(issues, views, list('v=someone-elses-view'))).toMatchObject({ ok: false, status: 404 });
 	});
@@ -82,6 +96,76 @@ describe('selectExportRows', () => {
 	it('reads old ?status=resolved / waiting links like the page does', () => {
 		expect(ids(selectExportRows(issues, views, list('status=resolved')))).toEqual([ID(2)]);
 		expect(ids(selectExportRows(issues, views, list('v=open&status=waiting')))).toEqual([ID(3)]);
+	});
+});
+
+describe('date ranges', () => {
+	const range = (over: Partial<ExportDateRanges>): ExportDateRanges => ({ ...emptyDateRanges(), ...over });
+	// Opened Nov 5 / Nov 20 / Dec 1 (03:00 UTC = Nov 30 in New York); #2 closed Dec 3, #4 closed with no ClosedDate.
+	const issues = [
+		row(1, { CreatedDate: '2026-11-05T15:00:00.000Z', ClosedDate: null }),
+		row(2, { Status: 'Closed', isClosed: true, CreatedDate: '2026-11-20T15:00:00.000Z', ClosedDate: '2026-12-03T10:00:00.000Z' }),
+		row(3, { CreatedDate: '2026-12-01T03:00:00.000Z' }),
+		row(4, { Status: 'Closed', isClosed: true, CreatedDate: '2026-11-21T15:00:00.000Z', ClosedDate: null })
+	];
+	const everything: CaseView = { ...custom, id: 'v-all', name: 'Everything', recordTypes: [] };
+	const views = allViews([everything]);
+	const all = list('v=v-all');
+	const ids = (r: ReturnType<typeof selectExportRows>) => (r.ok ? r.value.rows.map((c) => c.Id) : r);
+
+	it('reads real calendar days only', () => {
+		expect(isIsoDay('2026-12-31')).toBe(true);
+		expect(isIsoDay('2028-02-29')).toBe(true);
+		for (const bad of ['2026-02-29', '2026-13-01', '2026-1-01', '1899-12-31', '2026-12-01T00:00', '']) expect(isIsoDay(bad)).toBe(false);
+	});
+	it('includes both ends, and an open end is no limit', () => {
+		const opened = (from: string | null, to: string | null) => ids(selectExportRows(issues, views, all, { dates: range({ opened: { from, to } }) }));
+		expect(opened('2026-11-05', '2026-11-20')).toEqual([ID(1), ID(2)]);
+		expect(opened('2026-11-20', null)).toEqual([ID(2), ID(3), ID(4)]);
+		expect(opened(null, '2026-11-05')).toEqual([ID(1)]);
+	});
+	it('reads the days in the user\'s time zone, like the date columns', () => {
+		const nov30 = range({ opened: { from: '2026-11-30', to: '2026-11-30' } });
+		expect(ids(selectExportRows(issues, views, all, { dates: nov30, timeZone: 'America/New_York' }))).toEqual([ID(3)]);
+		expect(selectExportRows(issues, views, all, { dates: nov30, timeZone: 'UTC' })).toMatchObject({ ok: false, status: 422 });
+	});
+	it('a closed date range leaves out open cases and closed ones with no closed date', () => {
+		const closed = range({ closed: { from: '2026-12-01', to: null } });
+		expect(ids(selectExportRows(issues, views, all, { dates: closed }))).toEqual([ID(2)]);
+		expect(matchesDateRanges(issues[3], closed, 'UTC')).toBe(false);
+	});
+	it('combines with the view, the ticked rows and the other range', () => {
+		const both = range({ opened: { from: '2026-11-01', to: null }, closed: { from: null, to: '2026-12-31' } });
+		expect(ids(selectExportRows(issues, views, list('v=closed'), { dates: both }))).toEqual([ID(2)]);
+		const opened = range({ opened: { from: '2026-11-15', to: null } });
+		const r = selectExportRows(issues, views, all, { ids: [ID(1), ID(2)], dates: opened });
+		expect(ids(r)).toEqual([ID(2)]);
+		expect(r.ok && r.value).toMatchObject({ selectedOnly: true, inView: 4, dates: opened });
+	});
+	it('says when nothing is in the dates', () => {
+		const none = range({ opened: { from: '2027-01-01', to: null } });
+		expect(selectExportRows(issues, views, all, { dates: none })).toMatchObject({ ok: false, status: 422, error: expect.stringContaining('dates you chose') });
+		expect(selectExportRows(issues, views, all, { ids: [ID(1)], dates: none })).toMatchObject({ ok: false, status: 422, error: expect.stringContaining('selected cases') });
+	});
+	it('ignores empty ranges', () => {
+		expect(hasDateRanges(emptyDateRanges())).toBe(false);
+		const r = selectExportRows(issues, views, all, { dates: emptyDateRanges() });
+		expect(r.ok && r.value).toMatchObject({ dates: null });
+		expect(ids(r)).toHaveLength(4);
+	});
+	it('counts what the dialog would export', () => {
+		const opened = range({ opened: { from: '2026-11-15', to: null } });
+		expect(exportCounts(issues, [ID(1), ID(2)], opened, 'UTC')).toEqual({ all: 3, checked: 1 });
+		expect(exportCounts(issues, [ID(1), ID(2)], emptyDateRanges(), 'UTC')).toEqual({ all: 4, checked: 2 });
+	});
+	it('checks and describes ranges', () => {
+		expect(dateRangeError(range({ closed: { from: '2026-12-02', to: '2026-12-01' } }))).toContain('closed date');
+		expect(dateRangeError(range({ closed: { from: '2026-12-01', to: '2026-12-01' } }))).toBeNull();
+		expect(parseDateRanges(undefined)).toEqual({ ok: true, value: null });
+		expect(describeDateRange({ from: '2026-11-01', to: '2026-11-30' })).toBe('Nov 1, 2026 – Nov 30, 2026');
+		expect(describeDateRange({ from: '2026-11-01', to: '2026-11-01' })).toBe('Nov 1, 2026');
+		expect(describeDateRange({ from: '2026-11-01', to: null })).toBe('On or after Nov 1, 2026');
+		expect(describeDateRange({ from: null, to: '2026-11-30' })).toBe('On or before Nov 30, 2026');
 	});
 });
 
@@ -155,6 +239,12 @@ describe('report details and file name', () => {
 		});
 		const all = describeExport({ view: custom, filters: { recordTypes: [], statuses: [], sfStatuses: [] }, query: '', inView: 1, selectedOnly: false, count: 1 });
 		expect(all.map((l) => l.value)).toEqual(['Suspensions (personal view)', 'Any', 'Any', 'Any', 'None', 'All 1 case in the view']);
+	});
+	it('lists the date ranges that are set', () => {
+		const dates = { opened: { from: '2026-11-01', to: '2026-11-30' }, closed: { from: null, to: null } };
+		const lines = describeExport({ view: custom, filters: { recordTypes: [], statuses: [], sfStatuses: [] }, query: '', inView: 40, selectedOnly: false, count: 7, dates });
+		expect(lines.map((l) => l.label)).toEqual(['View', 'Status', 'Detailed status', 'Service', 'Search', 'Opened', 'Records']);
+		expect(Object.fromEntries(lines.map((l) => [l.label, l.value]))).toMatchObject({ Opened: 'Nov 1, 2026 – Nov 30, 2026', Records: '7 of 40 cases in the view' });
 	});
 	it('names the file after the view and the local date', () => {
 		const at = new Date('2026-12-10T02:00:00Z');

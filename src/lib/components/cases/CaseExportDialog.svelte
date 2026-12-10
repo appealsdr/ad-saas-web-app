@@ -1,17 +1,35 @@
 <script lang="ts">
 	/**
 	 * Export the current Cases view: format, which records (all in the view, or only the
-	 * ticked ones) and which columns. A modal side panel like the view builder. The host
-	 * runs the export; `onExport` resolves to an error message, or null when done.
+	 * ticked ones, optionally within Opened / Closed dates) and which columns. A modal side
+	 * panel like the view builder. The host runs the export; `onExport` resolves to an error
+	 * message, or null when done. The counts here are a preview: the server applies the
+	 * same rules to the cases it loads itself.
 	 */
 	import { CASE_COLUMNS, type CaseColumnId, type CaseView } from '$lib/cases/case-views';
-	import { EXPORT_FORMATS, normalizeColumns, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
+	import {
+		DATE_RANGE_FIELDS,
+		EXPORT_FORMATS,
+		dateRangeError,
+		emptyDateRanges,
+		exportCounts,
+		hasDateRanges,
+		isRangeSet,
+		normalizeColumns,
+		type DateRangeField,
+		type DatedRow,
+		type ExportChoice,
+		type ExportDateRanges,
+		type ExportFormat
+	} from '$lib/cases/case-export';
 
 	export let view: CaseView;
 	/** Cases in the view, filters and search applied. */
-	export let viewCount = 0;
-	/** Ticked cases among them. */
-	export let checkedCount = 0;
+	export let cases: readonly (DatedRow & { Id: string })[] = [];
+	/** Ids of the ticked cases among them. */
+	export let checkedIds: readonly string[] = [];
+	/** Time zone the dates are read in (the browser's; the export uses the same). */
+	export let timeZone = 'UTC';
 	/** The current layout shows checkboxes (Table). */
 	export let canCheck = true;
 	export let initialFormat: ExportFormat = 'pdf';
@@ -19,26 +37,49 @@
 	export let onClose: () => void;
 
 	let format: ExportFormat = initialFormat;
-	let records: 'all' | 'checked' = checkedCount > 0 ? 'checked' : 'all';
+	let records: 'all' | 'checked' = checkedIds.length > 0 ? 'checked' : 'all';
+	let dates: ExportDateRanges = emptyDateRanges();
 	let columns: CaseColumnId[] = normalizeColumns(view.columns);
 	let saveColumns = false;
 	let busy = false;
 	let error: string | null = null;
 
+	$: viewCount = cases.length;
+	$: checkedCount = checkedIds.length;
 	$: viewColumns = normalizeColumns(view.columns);
 	$: changed = columns.length !== viewColumns.length || columns.some((c) => !viewColumns.includes(c));
 	$: if (!changed) saveColumns = false;
-	$: count = records === 'checked' ? checkedCount : viewCount;
+	$: dated = hasDateRanges(dates);
+	$: rangeError = dateRangeError(dates);
+	$: counts = exportCounts(cases, checkedIds, dates, timeZone);
+	$: count = records === 'checked' ? counts.checked : counts.all;
 
 	function flip(c: CaseColumnId) {
 		columns = normalizeColumns(columns.includes(c) ? columns.filter((x) => x !== c) : [...columns, c]);
 	}
 
+	function clearRange(id: DateRangeField) {
+		dates = { ...dates, [id]: { from: null, to: null } };
+	}
+
+	/** An emptied date input binds ''; send it as no limit. */
+	function chosenDates(): ExportDateRanges {
+		const out = emptyDateRanges();
+		for (const { id } of DATE_RANGE_FIELDS) out[id] = { from: dates[id].from || null, to: dates[id].to || null };
+		return out;
+	}
+
 	async function submit() {
-		if (busy || count === 0) return;
+		if (busy || count === 0 || rangeError) return;
 		busy = true;
 		error = null;
-		error = await onExport({ format, columns, selectedOnly: records === 'checked', saveColumns: saveColumns && changed });
+		error = await onExport({
+			format,
+			columns,
+			selectedOnly: records === 'checked',
+			saveColumns: saveColumns && changed,
+			dates: chosenDates()
+		});
 		busy = false;
 	}
 
@@ -88,11 +129,13 @@
 				<div class="cards">
 					<label class="card-opt" class:on={records === 'all'}>
 						<input type="radio" name="records" value="all" bind:group={records} />
-						<span class="t">All cases in the view</span><span class="h">{viewCount} case{viewCount === 1 ? '' : 's'}</span>
+						<span class="t">All cases in the view</span>
+						<span class="h">{dated ? `${counts.all} of ` : ''}{viewCount} case{viewCount === 1 ? '' : 's'}</span>
 					</label>
 					<label class="card-opt" class:on={records === 'checked'} class:off={checkedCount === 0}>
 						<input type="radio" name="records" value="checked" disabled={checkedCount === 0} bind:group={records} />
-						<span class="t">Only selected cases</span><span class="h">{checkedCount} selected</span>
+						<span class="t">Only selected cases</span>
+						<span class="h">{dated && checkedCount > 0 ? `${counts.checked} of ` : ''}{checkedCount} selected</span>
 					</label>
 				</div>
 				{#if checkedCount === 0}
@@ -100,6 +143,48 @@
 						{canCheck ? 'Tick cases in the table to export only those.' : 'Switch to Table to tick the cases you want.'}
 					</p>
 				{/if}
+
+				<div class="dates">
+					<p class="dates-title">Dates <span>(optional)</span></p>
+					{#each DATE_RANGE_FIELDS as f (f.id)}
+						<div class="range" role="group" aria-labelledby="range-{f.id}">
+							<div class="range-head">
+								<span class="range-label" id="range-{f.id}">{f.label}</span>
+								{#if isRangeSet(dates[f.id])}
+									<button type="button" class="link" on:click={() => clearRange(f.id)}>
+										Clear<span class="sr-only"> {f.label.toLowerCase()}</span>
+									</button>
+								{/if}
+							</div>
+							<div class="range-inputs">
+								<input
+									type="date"
+									class="form-control"
+									aria-label="{f.label} from"
+									max={dates[f.id].to || undefined}
+									bind:value={dates[f.id].from}
+								/>
+								<span class="to" aria-hidden="true">to</span>
+								<input
+									type="date"
+									class="form-control"
+									aria-label="{f.label} to"
+									min={dates[f.id].from || undefined}
+									bind:value={dates[f.id].to}
+								/>
+							</div>
+						</div>
+					{/each}
+					{#if rangeError}
+						<p class="hint bad" role="alert">{rangeError}</p>
+					{:else if dated && count === 0}
+						<p class="hint bad" role="status">
+							{records === 'checked' ? 'None of the selected cases are' : 'No cases in this view are'} in these dates.
+						</p>
+					{:else}
+						<p class="hint">Both days are included. A closed date range leaves out cases with no closed date.</p>
+					{/if}
+				</div>
 			</fieldset>
 
 			<fieldset>
@@ -131,7 +216,7 @@
 			<div class="row">
 				<span class="count"><strong>{count}</strong> case{count === 1 ? '' : 's'} · {columns.length} column{columns.length === 1 ? '' : 's'}</span>
 				<button type="button" class="btn btn-outline" disabled={busy} on:click={onClose}>Cancel</button>
-				<button type="submit" class="btn btn-primary" disabled={busy || count === 0}>{busy ? 'Preparing…' : 'Export'}</button>
+				<button type="submit" class="btn btn-primary" disabled={busy || count === 0 || !!rangeError}>{busy ? 'Preparing…' : 'Export'}</button>
 			</div>
 		</footer>
 	</form>
@@ -177,4 +262,16 @@
 	.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 	.count { flex: 1; font-size: 13px; color: var(--grey-text); min-width: 120px; }
 	.count strong { color: var(--navy); }
+	.dates { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+	.dates-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--navy); }
+	.dates-title span { font-weight: 400; color: var(--grey-text); }
+	.range { display: flex; flex-direction: column; gap: 6px; }
+	.range-head { display: flex; justify-content: space-between; align-items: baseline; }
+	.range-label { font-size: 12px; font-weight: 600; color: var(--grey-text); }
+	.range-inputs { display: flex; align-items: center; gap: 8px; }
+	.range-inputs .form-control { flex: 1 1 0; min-width: 0; padding: 7px 10px; font-size: 13px; }
+	.to { font-size: 12px; color: var(--grey-text); }
+	.dates .hint { margin: 0; }
+	.hint.bad { color: #b91c1c; }
+	.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 </style>

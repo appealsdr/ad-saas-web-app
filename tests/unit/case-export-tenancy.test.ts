@@ -75,6 +75,24 @@ describe('cases export tenant check', () => {
 		expect((await exportAs('user-a', { list: 'v=open&sfstatus=new' })).status).toBe(200);
 	});
 
+	it('applies date ranges only to the account\'s cases, on the server\'s own copy', async () => {
+		// B's case is closed in range; A's is opened in range. A never gets B's, whatever the dates.
+		sf.listCases.mockImplementation(async (ids: string[]) => ({
+			ok: true,
+			cases: CASES.map((c) => (c.sfdcStoreId === 'a0SBBBBBBBBBBBBBBB' ? { ...c, Status: 'Closed', isClosed: true, ClosedDate: '2026-12-05T12:00:00Z' } : c))
+				.filter((c) => ids.includes(c.sfdcStoreId))
+		}));
+		const opened = await exportAs('user-a', { list: 'v=open&status=open,closed', dates: { opened: { from: '2026-12-01', to: '2026-12-01' } } });
+		expect(opened.headers.get('x-export-count')).toBe('1');
+		expect(await opened.text()).toContain('Case of A');
+
+		const closed = { closed: { from: '2026-12-01', to: '2026-12-31' } };
+		expect((await exportAs('user-a', { list: 'v=open&status=open,closed', dates: closed })).status).toBe(422);
+		expect((await exportAs('user-a', { list: 'v=open&status=open,closed', ids: ['500BBBBBBBBBBBB001'], dates: closed })).status).toBe(422);
+		const own = await exportAs('user-b', { list: 'v=closed', dates: closed });
+		expect(await own.text()).toContain('Case of B');
+	});
+
 	it('never uses another account\'s view', async () => {
 		expect((await exportAs('user-a', { list: 'v=view-b' })).status).toBe(404);
 		expect((await exportAs('user-b', { list: 'v=view-b' })).status).toBe(200);

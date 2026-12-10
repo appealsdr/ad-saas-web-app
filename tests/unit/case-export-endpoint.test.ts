@@ -53,7 +53,7 @@ describe.skipIf(!hasDb)('POST /api/cases/export', () => {
 	beforeEach(() => {
 		const all = [
 			{ Id: CASE_A1, CaseNumber: '00000001', Subject: 'A open', Status: 'New', sfdcStoreId: sfA },
-			{ Id: CASE_A2, CaseNumber: '00000002', Subject: 'A closed', Status: 'Closed', sfdcStoreId: sfA },
+			{ Id: CASE_A2, CaseNumber: '00000002', Subject: 'A closed', Status: 'Closed', isClosed: true, ClosedDate: '2026-12-04T15:00:00Z', sfdcStoreId: sfA },
 			{ Id: CASE_B1, CaseNumber: '00000003', Subject: 'B open', Status: 'New', sfdcStoreId: sfB }
 		].map((c) => ({ Priority: null, CreatedDate: '2026-12-01T00:00:00Z', LastModifiedDate: '2026-12-02T00:00:00Z', recordTypeName: 'Violation', orderId: null, asin: null, ...c }));
 		m.listCases.mockReset();
@@ -110,9 +110,42 @@ describe.skipIf(!hasDb)('POST /api/cases/export', () => {
 		expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
 	});
 
+	it('narrows to the Opened / Closed dates on the server, still only within the account', async () => {
+		const both = { ...csv, list: `v=${viewA}` };
+		const opened = (await call(userA, { ...both, dates: { opened: { from: '2026-12-01', to: '2026-12-01' } }, timeZone: 'UTC' })) as Response;
+		expect(opened.headers.get('x-export-count')).toBe('2');
+
+		const closed = (await call(userA, { ...both, dates: { closed: { from: '2026-12-04', to: null } } })) as Response;
+		expect(closed.status).toBe(200);
+		expect(closed.headers.get('x-export-count')).toBe('1');
+		const text = await closed.text();
+		expect(text).toContain('A closed');
+		expect(text).not.toContain('A open'); // no closed date
+		expect(text).not.toContain('B open');
+
+		// Dec 1 00:00 UTC is still Nov 30 in New York: the days are the user's.
+		const ny = await call(userA, { ...both, dates: { opened: { from: '2026-12-01', to: null } }, timeZone: 'America/New_York' });
+		expect(ny.status).toBe(422);
+
+		const ticked = (await call(userA, { ...both, ids: [CASE_A1, CASE_A2, CASE_B1], dates: { closed: { from: null, to: '2026-12-31' } } })) as Response;
+		expect(ticked.headers.get('x-export-count')).toBe('1');
+		expect(await ticked.text()).not.toContain('B open');
+	});
+
+	it('puts the dates in the report details', async () => {
+		const res = (await call(userA, { ...csv, list: `v=${viewA}`, format: 'xlsx', dates: { opened: { from: '2026-11-01', to: '2026-12-31' } } })) as Response;
+		const { unzipSync, strFromU8 } = await import('fflate');
+		const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
+		const shared = strFromU8(files['xl/sharedStrings.xml']);
+		expect(shared).toContain('Nov 1, 2026 – Dec 31, 2026');
+		expect(shared).toContain('2 of 2 cases in the view');
+	});
+
 	it('rejects bad input and reports a Salesforce failure', async () => {
 		expect((await call(userA, { ...csv, format: 'exe' })).status).toBe(422);
 		expect((await call(userA, { ...csv, ids: ["' OR Id != '"] })).status).toBe(422);
+		expect((await call(userA, { ...csv, dates: { opened: { from: '2026-12-31', to: '2026-01-01' } } })).status).toBe(422);
+		expect((await call(userA, { ...csv, dates: { closed: { from: "2026-01-01' OR 1=1" } } })).status).toBe(422);
 		m.listCases.mockResolvedValueOnce({ ok: false, error: 'down' });
 		expect((await call(userA, csv)).status).toBe(502);
 	});
