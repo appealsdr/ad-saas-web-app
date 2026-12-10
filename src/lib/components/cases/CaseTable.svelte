@@ -12,8 +12,20 @@
 	export let columns: readonly CaseColumnId[] = ALL_COLUMNS;
 	/** Case remembered from the split view; highlighted only. */
 	export let selectedId: string | null = null;
+	/** Rows ticked for export. null = no checkbox column. */
+	export let checked: ReadonlySet<string> | null = null;
+	export let onCheck: (id: string, on: boolean) => void = () => {};
+	export let onCheckAll: (on: boolean) => void = () => {};
 
 	$: shown = CASE_COLUMNS.filter((c) => columns.includes(c.id));
+	$: checkedCount = checked ? cases.filter((c) => checked.has(c.Id)).length : 0;
+	$: allChecked = cases.length > 0 && checkedCount === cases.length;
+
+	/** `indeterminate` is a DOM property only. */
+	function indeterminate(node: HTMLInputElement, value: boolean) {
+		node.indeterminate = value;
+		return { update: (v: boolean) => (node.indeterminate = v) };
+	}
 
 	function openRow(c: IssueRow) {
 		const href = canonicalCaseHref(c); // null: the SF Case exists but its store isn't local
@@ -25,6 +37,17 @@
 	<table class="data-table">
 		<thead>
 			<tr>
+				{#if checked}
+					<th class="check">
+						<input
+							type="checkbox"
+							aria-label={allChecked ? 'Deselect all cases' : 'Select all cases'}
+							checked={allChecked}
+							use:indeterminate={checkedCount > 0 && !allChecked}
+							on:change={(e) => onCheckAll(e.currentTarget.checked)}
+						/>
+					</th>
+				{/if}
 				{#each shown as col (col.id)}
 					<th>{col.label}</th>
 				{/each}
@@ -37,9 +60,23 @@
 					class:clickable={!!href}
 					class:row-waiting={isWaitingOnClientCase(c)}
 					class:selected={c.Id === selectedId}
+					class:checked={checked?.has(c.Id)}
 					aria-current={c.Id === selectedId ? 'true' : undefined}
 					on:click={() => openRow(c)}
 				>
+					{#if checked}
+						<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+						<td class="check" on:click|stopPropagation>
+							<label>
+								<input
+									type="checkbox"
+									aria-label={`Select case ${c.CaseNumber}`}
+									checked={checked.has(c.Id)}
+									on:change={(e) => onCheck(c.Id, e.currentTarget.checked)}
+								/>
+							</label>
+						</td>
+					{/if}
 					{#each shown as col (col.id)}
 						{#if col.id === 'number'}
 							<td class="case-num">
@@ -105,6 +142,11 @@
 	.data-table tbody tr.row-waiting:hover { background: #fee2e2; }
 	.data-table tbody tr.selected { box-shadow: inset 3px 0 0 var(--orange); }
 	.data-table td { padding: 12px 14px; vertical-align: middle; }
+	.data-table .check { width: 1%; padding: 0 0 0 6px; }
+	.data-table .check label { display: flex; align-items: center; justify-content: center; width: 32px; height: 40px; cursor: pointer; }
+	.data-table .check input { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--navy); }
+	.data-table thead .check input { display: block; margin: 0 auto; }
+	.data-table tbody tr.checked { background: #f3f6fc; }
 
 	.case-num {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
