@@ -5,6 +5,9 @@
  *   - Salesforce Case_Message__c (most recent, across all those cases)
  *   - Salesforce Case_File__c (pending only, across all those cases)
  *
+ * Every Salesforce rollup is filtered by the Store → Account relationship, not by a
+ * list of record Ids, so the query size does not grow with the number of cases.
+ *
  * Each SF source can fail independently — the page renders with whatever is
  * available and surfaces non-fatal errors inline.
  */
@@ -13,20 +16,26 @@ import { countByGroup, isClosedCase } from '$lib/cases/case-status';
 import type { PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
 import {
+	listCasesForAccount,
 	listCasesForStores,
+	listRecentMessagesForAccount,
 	listRecentMessagesForCases,
+	listRequiredFilesForAccountCases,
+	listRequiredFilesForAccountStores,
 	listRequiredFilesForStores,
 	listRequiredFilesForCases,
+	listOnboardingStatusForAccount,
 	listOnboardingStatusForCases,
 	getCaseSteps
 } from '$lib/server/salesforce';
+import { isSalesforceId } from '$lib/server/salesforce/soql';
 import { listOutstandingContracts } from '$lib/server/payments/outstanding';
 import { sanitizeMessageHtml } from '$lib/server/sanitize';
 
 const RECENT_CASES_LIMIT = 6;
 const RECENT_COMMENTS_LIMIT = 6;
 const REQUIRED_FILES_LIMIT = 8;
-// Cap how many cases we roll required files up for (SOQL IN-clause length).
+// Fallback only (account has no linked Salesforce account): cap on the Id-list rollups.
 const CASE_SCAN_LIMIT = 200;
 
 interface DashRequiredFile {
@@ -102,7 +111,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// ── SF rollups (parallel) ──
 	const ctx = { userId: locals.user.id, accountId: user?.account_id ?? undefined };
-	const casesResult = await listCasesForStores(sfdcStoreIds, ctx);
+	// Salesforce account Id comes from our own accounts row, never from the request.
+	const sfdcAccountId = isSalesforceId(account?.sfdc_account_id) ? account.sfdc_account_id : null;
+	const casesResult = sfdcAccountId
+		? await listCasesForAccount(sfdcAccountId, ctx)
+		: await listCasesForStores(sfdcStoreIds, ctx);
 	const cases = casesResult.ok ? casesResult.cases : [];
 	const casesError = casesResult.ok ? null : casesResult.error;
 	const caseIds = cases.map((c) => c.Id);
@@ -120,14 +133,21 @@ export const load: PageServerLoad = async ({ locals }) => {
 	}
 
 	// ── Comments + Required files (Required_File__c across stores AND cases) ──
+	const noFiles = Promise.resolve({ ok: true as const, files: [] });
 	const [commentsResult, storeFilesResult, caseFilesResult] = await Promise.all([
-		listRecentMessagesForCases(caseIds, RECENT_COMMENTS_LIMIT, ctx),
-		sfdcStoreIds.length
-			? listRequiredFilesForStores(sfdcStoreIds)
-			: Promise.resolve({ ok: true as const, files: [] }),
-		caseIds.length
-			? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
-			: Promise.resolve({ ok: true as const, files: [] })
+		sfdcAccountId
+			? listRecentMessagesForAccount(sfdcAccountId, RECENT_COMMENTS_LIMIT, ctx)
+			: listRecentMessagesForCases(caseIds.slice(0, CASE_SCAN_LIMIT), RECENT_COMMENTS_LIMIT, ctx),
+		sfdcAccountId
+			? listRequiredFilesForAccountStores(sfdcAccountId)
+			: sfdcStoreIds.length
+				? listRequiredFilesForStores(sfdcStoreIds)
+				: noFiles,
+		sfdcAccountId
+			? listRequiredFilesForAccountCases(sfdcAccountId)
+			: caseIds.length
+				? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
+				: noFiles
 	]);
 
 	// Consolidate pending (not-yet-uploaded) required files across both contexts.
@@ -190,7 +210,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// ── Action required: pending files + onboarding info, grouped per store / case ──
 	const openCaseIds = cases.filter((c) => !isClosedCase(c)).map((c) => c.Id);
-	const onboardingStatus = await listOnboardingStatusForCases(openCaseIds.slice(0, CASE_SCAN_LIMIT));
+	const onboardingStatus = sfdcAccountId
+		? await listOnboardingStatusForAccount(sfdcAccountId)
+		: await listOnboardingStatusForCases(openCaseIds.slice(0, CASE_SCAN_LIMIT));
 
 	const actionMap = new Map<string, DashAction>();
 	for (const f of pendingRequired) {

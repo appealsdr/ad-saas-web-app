@@ -29,10 +29,10 @@ import * as cases from '../../src/lib/server/salesforce/cases';
 import * as requiredFiles from '../../src/lib/server/salesforce/required-files';
 import { listCasesForContract } from '../../src/lib/server/salesforce/service-cases';
 import { listClientFeedback, fetchClientFeedback } from '../../src/lib/server/salesforce/client-feedback';
-import { fetchCaseOnboarding, listOnboardingStatusForCases } from '../../src/lib/server/salesforce/case-onboarding';
+import { fetchCaseOnboarding, listOnboardingStatusForAccount, listOnboardingStatusForCases } from '../../src/lib/server/salesforce/case-onboarding';
 import { isVuidBlank } from '../../src/lib/server/salesforce/vuid';
 import { findContactByEmail } from '../../src/lib/server/salesforce/sync';
-import { listAppMessages, listRecentAppMessagesForContexts, messageBelongsToContext } from '../../src/lib/server/salesforce/app-messages';
+import { listAppMessages, listRecentAppMessagesForContexts, listRecentCaseMessagesForAccount, messageBelongsToContext } from '../../src/lib/server/salesforce/app-messages';
 import { requireSfId } from '../../src/lib/server/integrations/http';
 import { GET as exampleFile } from '../../src/routes/api/files/example/[s3DocId]/+server';
 import { GET as pricebookDiagnostic } from '../../src/routes/api/sfdc/diagnostic/pricebook/+server';
@@ -178,6 +178,11 @@ const SINGLE: IdQuery[] = [
 	['listClientFeedback', (id) => listClientFeedback(id)],
 	['fetchClientFeedback', (id) => fetchClientFeedback(id)],
 	['fetchCaseOnboarding', (id) => fetchCaseOnboarding(id)],
+	['listCasesForAccount', (id) => cases.listCasesForAccount(id)],
+	['listRequiredFilesForAccountStores', (id) => requiredFiles.listRequiredFilesForAccountStores(id)],
+	['listRequiredFilesForAccountCases', (id) => requiredFiles.listRequiredFilesForAccountCases(id)],
+	['listOnboardingStatusForAccount', (id) => listOnboardingStatusForAccount(id)],
+	['listRecentCaseMessagesForAccount', (id) => listRecentCaseMessagesForAccount(id, 10)],
 	['isVuidBlank', (id) => isVuidBlank('Account', id)],
 	['listAppMessages', (id) => listAppMessages({ contextType: 'Case', contextId: id })],
 	['messageBelongsToContext', (id) => messageBelongsToContext(id, { contextType: 'Case', contextId: ID15 })]

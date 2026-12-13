@@ -2,11 +2,13 @@
  * The signed-in account's Cases, across all its stores. Used by the Cases list and the
  * Cases export, so both apply the same tenant rule.
  *
- * Tenant rule: only stores whose account_id is the user's account are queried, and
- * Salesforce is asked only for Cases whose Store__c is one of those stores.
+ * Tenant rule: Salesforce is asked only for Cases whose Store__c belongs to the user's own
+ * Salesforce account (accounts.sfdc_account_id, from the server — never from the request).
+ * Without a linked Salesforce account it falls back to the account's linked stores.
  */
 import { sql } from '$lib/server/db';
-import { listCasesForStores } from '$lib/server/salesforce';
+import { listCasesForAccount, listCasesForStores } from '$lib/server/salesforce';
+import { isSalesforceId } from '$lib/server/salesforce/soql';
 import type { IssueRow } from '$lib/cases/case-list';
 
 interface StoreRow {
@@ -34,10 +36,19 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 		storeBySfdcId.set(s.sfdc_store_id as string, { localId: s.id, name: s.name });
 	}
 
-	const result = await listCasesForStores(
-		linkedStores.map((s) => s.sfdc_store_id as string),
-		{ userId, accountId }
-	);
+	const [acct] = await sql<{ sfdc_account_id: string | null }[]>`
+		SELECT sfdc_account_id FROM accounts WHERE id = ${accountId} LIMIT 1
+	`;
+	const sfdcAccountId = isSalesforceId(acct?.sfdc_account_id) ? acct.sfdc_account_id : null;
+
+	// One query by account (no Id list, no store limit); the store list is only the fallback.
+	const ctx = { userId, accountId };
+	const result = sfdcAccountId
+		? await listCasesForAccount(sfdcAccountId, ctx)
+		: await listCasesForStores(
+				linkedStores.map((s) => s.sfdc_store_id as string),
+				ctx
+			);
 	if (!result.ok) return { ok: false, error: result.error, storesTotal: stores.length };
 
 	const issues: IssueRow[] = result.cases.map((c) => {

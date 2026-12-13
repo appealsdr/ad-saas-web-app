@@ -12,7 +12,7 @@
 import { sfdcQuery, sfdcFetch, sobjectUpdate, SalesforceApiError } from './client';
 import { getSalesforceConfig } from './config';
 import { logError } from '../error_log';
-import { isSalesforceId, soqlList, soqlString } from './soql';
+import { chunk, inAccountStores, isSalesforceId, soqlList, soqlString } from './soql';
 
 const CONFIG_FIELD = 'Case_Onboarding__c';
 const PROVIDED_FIELD = 'Onboarding_Info_Provided__c';
@@ -250,23 +250,36 @@ export async function saveCaseOnboarding(
 
 // ── Bulk status for case tables ─────────────────────────────────────────
 
-/** Onboarding state for many cases in one query. Cases without a config are omitted. */
+function collectOnboarding(
+	out: Map<string, { provided: boolean }>,
+	records: Array<Record<string, unknown>>
+): void {
+	for (const row of records) {
+		if (parseOnboardingConfig(row[CONFIG_FIELD]).length === 0) continue;
+		out.set(String(row.Id), { provided: row[PROVIDED_FIELD] === true });
+	}
+}
+
+/**
+ * Onboarding state for many cases (explicit Id list, chunked because the Ids go into the URL).
+ * Cases without a config are omitted. Prefer listOnboardingStatusForAccount for "all open cases".
+ */
 export async function listOnboardingStatusForCases(
 	caseIds: string[]
 ): Promise<Map<string, { provided: boolean }>> {
 	const out = new Map<string, { provided: boolean }>();
 	const ids = caseIds.filter(isSalesforceId);
 	if (ids.length === 0) return out;
-	const literals = soqlList(ids);
 	try {
-		const r = await sfdcQuery<Record<string, unknown>>(
-			`SELECT Id, ${CONFIG_FIELD}, ${PROVIDED_FIELD} FROM Case WHERE Id IN (${literals})`,
-			{ paginate: true }
+		const parts = await Promise.all(
+			chunk(ids).map((group) =>
+				sfdcQuery<Record<string, unknown>>(
+					`SELECT Id, ${CONFIG_FIELD}, ${PROVIDED_FIELD} FROM Case WHERE Id IN (${soqlList(group)})`,
+					{ paginate: true }
+				)
+			)
 		);
-		for (const row of r.records) {
-			if (parseOnboardingConfig(row[CONFIG_FIELD]).length === 0) continue;
-			out.set(String(row.Id), { provided: row[PROVIDED_FIELD] === true });
-		}
+		for (const r of parts) collectOnboarding(out, r.records);
 	} catch (e) {
 		await logError({
 			source: 'salesforce.case_onboarding',
@@ -275,6 +288,33 @@ export async function listOnboardingStatusForCases(
 			sfdcObject: 'Case',
 			errorMessage: e instanceof Error ? e.message : String(e),
 			context: { caseCount: caseIds.length }
+		});
+	}
+	return out;
+}
+
+/**
+ * Onboarding state for every OPEN case of ONE account, with no Id list in the query.
+ * Cases without a config are omitted. `sfdcAccountId` is server-side only.
+ */
+export async function listOnboardingStatusForAccount(
+	sfdcAccountId: string
+): Promise<Map<string, { provided: boolean }>> {
+	const out = new Map<string, { provided: boolean }>();
+	if (!isSalesforceId(sfdcAccountId)) return out;
+	try {
+		const r = await sfdcQuery<Record<string, unknown>>(
+			`SELECT Id, ${CONFIG_FIELD}, ${PROVIDED_FIELD} FROM Case WHERE ${inAccountStores('Store__c', sfdcAccountId)} AND IsClosed = false`,
+			{ paginate: true }
+		);
+		collectOnboarding(out, r.records);
+	} catch (e) {
+		await logError({
+			source: 'salesforce.case_onboarding',
+			operation: 'account_status',
+			severity: 'warn',
+			sfdcObject: 'Case',
+			errorMessage: e instanceof Error ? e.message : String(e)
 		});
 	}
 	return out;

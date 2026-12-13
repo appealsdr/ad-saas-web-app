@@ -30,7 +30,7 @@ import {
 	type AppMessageContextType,
 	type AppMessageWithContext
 } from '$lib/types/app-message';
-import { isSalesforceId, soqlList, soqlString } from './soql';
+import { chunk, isSalesforceId, soqlList, soqlString, storeInAccount } from './soql';
 
 export const APP_MESSAGE_OBJECT = 'Case_Message__c';
 
@@ -176,10 +176,33 @@ export async function listAppMessages(
 	}
 }
 
+type RecentRow = AppMessageRow & Record<string, unknown> & { Case__r?: { CaseNumber: string } | null };
+
+function mapRecentRow(
+	r: RecentRow,
+	contextType: AppMessageContextType,
+	field: string
+): AppMessageWithContext {
+	return {
+		...mapAppMessageRow(r),
+		contextType,
+		contextId: String(r[field] ?? ''),
+		caseNumber: contextType === 'Case' ? (r.Case__r?.CaseNumber ?? '') : null
+	};
+}
+
+function sortNewestFirst(messages: AppMessageWithContext[]): AppMessageWithContext[] {
+	return messages.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
 /**
  * Recent messages across MANY records of ONE context type, newest first — used by
  * the topbar notifications (`unreadOnly`) and the dashboard activity feed.
  * Empty input → empty result, no round-trip.
+ *
+ * The Ids go into the URL, so a long list is split into chunks of SOQL_IN_CHUNK, queried
+ * in parallel and merged. Where the scope is "everything in this account", prefer
+ * listRecentCaseMessagesForAccount, which needs no Id list.
  */
 export async function listRecentAppMessagesForContexts(
 	contextType: AppMessageContextType,
@@ -196,30 +219,63 @@ export async function listRecentAppMessagesForContexts(
 	if (!ids.every(isSalesforceId)) return { ok: false, error: 'Invalid message context record.' };
 	const cleanLimit = Math.max(1, Math.min(ROLLUP_LIMIT_MAX, limit | 0));
 	const field = contextLookupField(contextType);
-	const literals = soqlList(ids);
 	const caseNumber = contextType === 'Case' ? ', Case__r.CaseNumber' : '';
-	const soql = `
+	const unread = options.unreadOnly ? ` AND ${FIELDS.read} = null` : '';
+	try {
+		const parts = await Promise.all(
+			chunk(ids).map((group) =>
+				sfdcQuery<RecentRow>(
+					`
 		SELECT ${BASE_SELECT}, ${field}${caseNumber}
 		FROM ${APP_MESSAGE_OBJECT}
-		WHERE ${field} IN (${literals})${options.unreadOnly ? ` AND ${FIELDS.read} = null` : ''}
+		WHERE ${field} IN (${soqlList(group)})${unread}
+		ORDER BY CreatedDate DESC
+		LIMIT ${cleanLimit}
+	`.trim()
+				)
+			)
+		);
+		const messages = sortNewestFirst(
+			parts.flatMap((r) => r.records.map((row) => mapRecentRow(row, contextType, field)))
+		).slice(0, cleanLimit);
+		return { ok: true, messages };
+	} catch (e) {
+		await logSfError('list_recent_for_contexts', e, reqCtx, { contextType, count: ids.length });
+		return { ok: false, error: 'Could not load messages.' };
+	}
+}
+
+/**
+ * Recent Case messages across ALL cases of one account's stores, newest first.
+ * Filters by the Case → Store → Account relationship, so the query stays the same
+ * size however many cases the account has (no Id list in the URL).
+ *
+ * `sfdcAccountId` must come from the server (accounts.sfdc_account_id), never from input.
+ */
+export async function listRecentCaseMessagesForAccount(
+	sfdcAccountId: string,
+	limit: number,
+	reqCtx: AppMessageRequestContext = {},
+	options: { unreadOnly?: boolean } = {}
+): Promise<AppMessageResult<{ messages: AppMessageWithContext[] }>> {
+	if (!isSalesforceId(sfdcAccountId)) return { ok: false, error: 'Invalid account.' };
+	const cleanLimit = Math.max(1, Math.min(ROLLUP_LIMIT_MAX, limit | 0));
+	const unread = options.unreadOnly ? ` AND ${FIELDS.read} = null` : '';
+	const soql = `
+		SELECT ${BASE_SELECT}, Case__c, Case__r.CaseNumber
+		FROM ${APP_MESSAGE_OBJECT}
+		WHERE ${storeInAccount('Case__r.Store__r', sfdcAccountId)}${unread}
 		ORDER BY CreatedDate DESC
 		LIMIT ${cleanLimit}
 	`.trim();
 	try {
-		const result = await sfdcQuery<
-			AppMessageRow & Record<string, unknown> & { Case__r?: { CaseNumber: string } | null }
-		>(soql);
-		const messages = result.records.map(
-			(r): AppMessageWithContext => ({
-				...mapAppMessageRow(r),
-				contextType,
-				contextId: String(r[field] ?? ''),
-				caseNumber: contextType === 'Case' ? (r.Case__r?.CaseNumber ?? '') : null
-			})
-		);
-		return { ok: true, messages };
+		const result = await sfdcQuery<RecentRow>(soql);
+		return {
+			ok: true,
+			messages: result.records.map((row) => mapRecentRow(row, 'Case', 'Case__c'))
+		};
 	} catch (e) {
-		await logSfError('list_recent_for_contexts', e, reqCtx, { contextType, count: ids.length });
+		await logSfError('list_recent_for_account', e, reqCtx, { contextType: 'Case' });
 		return { ok: false, error: 'Could not load messages.' };
 	}
 }

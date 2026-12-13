@@ -13,7 +13,7 @@
 import { sfdcQuery, sobjectUpdate, SalesforceApiError } from './client';
 import { createS3Document } from './s3-documents';
 import { logError } from '$lib/server/error_log';
-import { isSalesforceId, soqlList, soqlString } from './soql';
+import { chunk, inAccountStores, isSalesforceId, soqlList, soqlString, storeInAccount } from './soql';
 
 const REQUIRED_FILE_OBJECT = 'Required_File__c';
 
@@ -160,41 +160,81 @@ type BatchListResult =
 	| { ok: true; files: RequiredFileWithParent[] }
 	| { ok: false; error: string };
 
-async function listByIn(field: 'Case__c' | 'Store__c', ids: string[]): Promise<BatchListResult> {
-	const validIds = ids.filter(isSalesforceId);
-	if (validIds.length === 0) return { ok: true, files: [] };
-	const literals = soqlList(validIds);
-	const soql = `SELECT ${field}, ${SELECT_FIELDS} FROM ${REQUIRED_FILE_OBJECT} WHERE ${field} IN (${literals}) ORDER BY Name ASC LIMIT 1000`;
+/** Runs one batch query; `fetch` returns the rows, each carrying its `field` parent Id. */
+async function runBatch(
+	field: 'Case__c' | 'Store__c',
+	operation: string,
+	logContext: Record<string, unknown>,
+	fetch: () => Promise<Array<RequiredFileRow & Record<string, unknown>>>
+): Promise<BatchListResult> {
 	try {
-		const result = await sfdcQuery<RequiredFileRow & Record<string, unknown>>(soql, {
-			paginate: true
-		});
+		const records = await fetch();
 		return {
 			ok: true,
-			files: result.records.map((r) => ({ ...mapRow(r), parentId: String(r[field] ?? '') }))
+			files: records.map((r) => ({ ...mapRow(r), parentId: String(r[field] ?? '') }))
 		};
 	} catch (e) {
 		const errorMessage = e instanceof Error ? e.message : String(e);
 		await logError({
 			source: 'salesforce.required_files',
-			operation: 'list_batch',
+			operation,
 			sfdcObject: REQUIRED_FILE_OBJECT,
 			errorCode: e instanceof SalesforceApiError ? e.errorCode : undefined,
 			errorMessage,
-			context: { field, idCount: ids.length }
+			context: { field, ...logContext }
 		});
 		return { ok: false, error: errorMessage };
 	}
 }
 
-/** Required files across MANY cases (dashboard rollup). */
+function selectWhere(field: 'Case__c' | 'Store__c', where: string) {
+	return sfdcQuery<RequiredFileRow & Record<string, unknown>>(
+		`SELECT ${field}, ${SELECT_FIELDS} FROM ${REQUIRED_FILE_OBJECT} WHERE ${where} ORDER BY Name ASC LIMIT 1000`,
+		{ paginate: true }
+	);
+}
+
+/**
+ * Explicit Id list. The Ids go into the URL, so long lists are split into chunks of
+ * SOQL_IN_CHUNK and merged. Prefer the *ForAccount variants for "everything in the account".
+ */
+async function listByIn(field: 'Case__c' | 'Store__c', ids: string[]): Promise<BatchListResult> {
+	const validIds = ids.filter(isSalesforceId);
+	if (validIds.length === 0) return { ok: true, files: [] };
+	return runBatch(field, 'list_batch', { idCount: ids.length }, async () => {
+		const parts = await Promise.all(
+			chunk(validIds).map((group) => selectWhere(field, `${field} IN (${soqlList(group)})`))
+		);
+		return parts
+			.flatMap((r) => r.records)
+			.sort((a, b) => String(a.Name ?? '').localeCompare(String(b.Name ?? '')));
+	});
+}
+
+/** Required files across MANY cases (explicit Id list, chunked). */
 export function listRequiredFilesForCases(caseIds: string[]): Promise<BatchListResult> {
 	return listByIn('Case__c', caseIds);
 }
 
-/** Required files across MANY stores (dashboard rollup). */
+/** Required files across MANY stores (explicit Id list, chunked). */
 export function listRequiredFilesForStores(sfdcStoreIds: string[]): Promise<BatchListResult> {
 	return listByIn('Store__c', sfdcStoreIds);
+}
+
+/** Required files on every store of ONE account — no Id list in the query. */
+export function listRequiredFilesForAccountStores(sfdcAccountId: string): Promise<BatchListResult> {
+	if (!isSalesforceId(sfdcAccountId)) return Promise.resolve({ ok: true, files: [] });
+	return runBatch('Store__c', 'list_account_stores', {}, async () =>
+		(await selectWhere('Store__c', inAccountStores('Store__c', sfdcAccountId))).records
+	);
+}
+
+/** Required files on every case of ONE account (via the case's store) — no Id list in the query. */
+export function listRequiredFilesForAccountCases(sfdcAccountId: string): Promise<BatchListResult> {
+	if (!isSalesforceId(sfdcAccountId)) return Promise.resolve({ ok: true, files: [] });
+	return runBatch('Case__c', 'list_account_cases', {}, async () =>
+		(await selectWhere('Case__c', storeInAccount('Case__r.Store__r', sfdcAccountId))).records
+	);
 }
 
 // ── Upload / clear ──────────────────────────────────────────────────────

@@ -95,7 +95,12 @@ export type { ServiceContractInput, ServiceContractResult } from './contracts';
 export { createServiceCase, createApiCase, listCasesForContract, getCaseCustomRecordTypeId } from './service-cases';
 export type { ServiceCaseInput, ServiceCaseResult, ApiCaseInput } from './service-cases';
 
-export { fetchCaseOnboarding, saveCaseOnboarding, listOnboardingStatusForCases } from './case-onboarding';
+export {
+	fetchCaseOnboarding,
+	saveCaseOnboarding,
+	listOnboardingStatusForCases,
+	listOnboardingStatusForAccount
+} from './case-onboarding';
 export type { CaseOnboarding, OnboardingField, OnboardingFieldType } from './case-onboarding';
 export { fetchCaseVersion } from './case-version';
 export type { CaseVersionResult } from './case-version';
@@ -116,6 +121,8 @@ export {
 	listRequiredFilesForStore,
 	listRequiredFilesForCases,
 	listRequiredFilesForStores,
+	listRequiredFilesForAccountCases,
+	listRequiredFilesForAccountStores,
 	attachUploadToRequiredFile,
 	clearRequiredFile
 } from './required-files';
@@ -133,6 +140,7 @@ export {
 	markAppMessageRead,
 	messageBelongsToContext,
 	listRecentAppMessagesForContexts,
+	listRecentCaseMessagesForAccount,
 	isValidSalesforceId,
 	validateAppMessageContext,
 	contextLookupField
@@ -148,6 +156,7 @@ export type {
 export {
 	listCasesForStore,
 	listCasesForStores,
+	listCasesForAccount,
 	fetchCase,
 	updateCaseEstimatedRevenueAtRisk,
 	findCaseStoreLookup,
@@ -158,6 +167,7 @@ export {
 	listStoreFiles,
 	updateCaseFile,
 	listRecentMessagesForCases,
+	listRecentMessagesForAccount,
 	listPendingFilesForCases,
 	listCaseHistory,
 	buildCaseTimeline
