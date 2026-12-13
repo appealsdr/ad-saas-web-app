@@ -20,6 +20,8 @@ const m = (over: Partial<AppMessageWithContext>): AppMessageWithContext => ({
 	createdAt: '2026-11-20T10:00:00Z',
 	replyToMessageId: null,
 	messageRead: null,
+	urgent: false,
+	clientNotifiedAt: null,
 	contextType: 'Store__c',
 	contextId: S1,
 	caseNumber: null,

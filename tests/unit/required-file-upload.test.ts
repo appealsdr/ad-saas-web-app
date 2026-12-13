@@ -14,7 +14,7 @@ import { ApiError } from '../../src/lib/server/integrations/errors';
 
 const slot = (over: Record<string, unknown> = {}) => ({
 	id: 'a0YHn00000LmNoPQAV', name: 'ID', shortDescription: null, instructions: null, acceptedFormats: ['pdf'],
-	createdAt: '', uploaded: false, upload: null, example: null, ...over
+	createdAt: '', urgent: false, uploaded: false, upload: null, example: null, ...over
 }) as never;
 const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
 const input = (over: Record<string, unknown> = {}) => ({ contentType: 'application/pdf', fileName: 'id.pdf', bytes: pdf, replaceExisting: false, ...over }) as never;

@@ -269,6 +269,7 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 			instructions: f.instructions,
 			acceptedFormats: f.acceptedFormats,
 			createdAt: f.createdAt,
+			urgent: f.urgent,
 			uploaded,
 			upload: uploaded
 				? {

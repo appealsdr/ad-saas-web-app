@@ -300,6 +300,7 @@
 						uploadAction="?/upload_doc"
 						clearAction="?/clear_doc"
 						multiple
+						showUrgent
 						previewLimit={2}
 						contextLabel={`Case ${data.case.CaseNumber}`}
 						buildDownloadUrl={(docId) => `/api/cases/${data.case.Id}/documents/${docId}`}

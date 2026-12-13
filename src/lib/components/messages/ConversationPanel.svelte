@@ -384,6 +384,7 @@
 						<div class="conv-meta">
 							<span class="conv-sender">{name}{mine ? ' (You)' : ''}</span>
 							<span class="conv-badge" class:team={internal}>{internal ? 'Team' : 'Client'}</span>
+							{#if conversation.kind === 'case' && m.urgent}<span class="conv-badge urgent">Urgent</span>{/if}
 							<time class="conv-time" datetime={m.createdAt}>{fmtTime(m.createdAt)}</time>
 							{#if isUnread(m)}<span class="conv-dot" aria-hidden="true"></span>{/if}
 							<button
@@ -528,6 +529,7 @@
 							<span class="conv-badge" class:team={isInternalSender(m.senderType)}>
 								{isInternalSender(m.senderType) ? 'Team' : 'Client'}
 							</span>
+							{#if conversation?.kind === 'case' && m.urgent}<span class="conv-badge urgent">Urgent</span>{/if}
 						</div>
 						<div class="conv-time">{fmtDateTime(m.createdAt)}</div>
 					</div>
@@ -641,6 +643,7 @@
 		background: #fff4dc; border: 1px solid #f5a100; color: var(--navy, #1b2b4b);
 	}
 	.conv-badge.team { background: #e0e6ef; border-color: transparent; }
+	.conv-badge.urgent { background: #fdecea; border-color: #c0392b; color: #8a1f14; }
 	.conv-reply-btn {
 		margin-left: auto; background: none; border: none; cursor: pointer; min-height: 28px;
 		font-size: 11px; font-weight: 600; color: var(--grey-text, #5a6886);

@@ -32,6 +32,10 @@ export interface AppMessage {
 	replyToMessageId: string | null;
 	/** Message_Read__c — when the recipient read this message, or null if unread. */
 	messageRead: string | null;
+	/** Urgent__c — Salesforce flags the message as urgent. False when the org lacks the field. */
+	urgent: boolean;
+	/** Client_Notified_At__c — when Salesforce emailed the client about it, or null. */
+	clientNotifiedAt: string | null;
 }
 
 /** An AppMessage plus the context record it was loaded for (rollups across records). */

@@ -105,12 +105,35 @@ interface AppMessageRow {
 	CreatedDate: string;
 	Reply_To_Message__c: string | null;
 	Message_Read__c: string | null;
+	/** Absent when the org has not deployed the notification fields. */
+	Urgent__c?: boolean | null;
+	Client_Notified_At__c?: string | null;
 }
 
-const BASE_SELECT = `Id, ${FIELDS.body}, ${FIELDS.senderType},
+/** Projection before the notification fields existed; the fallback when the org lacks them. */
+const LEGACY_SELECT = `Id, ${FIELDS.body}, ${FIELDS.senderType},
 	       ${FIELDS.senderContact}, Sender_Contact__r.Name,
 	       CreatedById, CreatedBy.Name,
 	       CreatedDate, ${FIELDS.replyTo}, ${FIELDS.read}`;
+const NOTIFICATION_FIELDS = ['Urgent__c', 'Client_Notified_At__c'];
+const BASE_SELECT = `${LEGACY_SELECT}, ${NOTIFICATION_FIELDS.join(', ')}`;
+
+/**
+ * Runs a query with the full projection; if Salesforce rejects one of the notification fields
+ * (org not deployed yet) it runs again with the legacy projection. Any other error propagates.
+ */
+async function withNotificationFields<T>(run: (select: string) => Promise<T>): Promise<T> {
+	try {
+		return await run(BASE_SELECT);
+	} catch (e) {
+		const missingField =
+			e instanceof SalesforceApiError &&
+			e.errorCode === 'INVALID_FIELD' &&
+			NOTIFICATION_FIELDS.some((f) => e.message.includes(f));
+		if (!missingField) throw e;
+		return run(LEGACY_SELECT);
+	}
+}
 
 export function mapAppMessageRow(r: AppMessageRow): AppMessage {
 	return {
@@ -124,7 +147,9 @@ export function mapAppMessageRow(r: AppMessageRow): AppMessage {
 		displayName: r.Sender_Contact__r?.Name ?? r.CreatedBy?.Name ?? null,
 		createdAt: r.CreatedDate,
 		replyToMessageId: r.Reply_To_Message__c,
-		messageRead: r.Message_Read__c
+		messageRead: r.Message_Read__c,
+		urgent: r.Urgent__c === true,
+		clientNotifiedAt: r.Client_Notified_At__c ?? null
 	};
 }
 
@@ -160,15 +185,18 @@ export async function listAppMessages(
 	const v = validateAppMessageContext(context);
 	if (!v.ok) return { ok: false, error: v.error };
 	const { contextType, contextId } = v.value;
-	const soql = `
-		SELECT ${BASE_SELECT}
+	const soql = (select: string) =>
+		`
+		SELECT ${select}
 		FROM ${APP_MESSAGE_OBJECT}
 		WHERE ${contextLookupField(contextType)} = ${soqlString(contextId)}
 		ORDER BY CreatedDate ASC
 		LIMIT ${LIST_LIMIT}
 	`.trim();
 	try {
-		const result = await sfdcQuery<AppMessageRow>(soql, { paginate: true });
+		const result = await withNotificationFields((select) =>
+			sfdcQuery<AppMessageRow>(soql(select), { paginate: true })
+		);
 		return { ok: true, messages: result.records.map(mapAppMessageRow) };
 	} catch (e) {
 		await logSfError('list_messages', e, reqCtx, { contextType, contextId });
@@ -224,14 +252,16 @@ export async function listRecentAppMessagesForContexts(
 	try {
 		const parts = await Promise.all(
 			chunk(ids).map((group) =>
-				sfdcQuery<RecentRow>(
-					`
-		SELECT ${BASE_SELECT}, ${field}${caseNumber}
+				withNotificationFields((select) =>
+					sfdcQuery<RecentRow>(
+						`
+		SELECT ${select}, ${field}${caseNumber}
 		FROM ${APP_MESSAGE_OBJECT}
 		WHERE ${field} IN (${soqlList(group)})${unread}
 		ORDER BY CreatedDate DESC
 		LIMIT ${cleanLimit}
 	`.trim()
+					)
 				)
 			)
 		);
@@ -261,15 +291,16 @@ export async function listRecentCaseMessagesForAccount(
 	if (!isSalesforceId(sfdcAccountId)) return { ok: false, error: 'Invalid account.' };
 	const cleanLimit = Math.max(1, Math.min(ROLLUP_LIMIT_MAX, limit | 0));
 	const unread = options.unreadOnly ? ` AND ${FIELDS.read} = null` : '';
-	const soql = `
-		SELECT ${BASE_SELECT}, Case__c, Case__r.CaseNumber
+	const soql = (select: string) =>
+		`
+		SELECT ${select}, Case__c, Case__r.CaseNumber
 		FROM ${APP_MESSAGE_OBJECT}
 		WHERE ${storeInAccount('Case__r.Store__r', sfdcAccountId)}${unread}
 		ORDER BY CreatedDate DESC
 		LIMIT ${cleanLimit}
 	`.trim();
 	try {
-		const result = await sfdcQuery<RecentRow>(soql);
+		const result = await withNotificationFields((select) => sfdcQuery<RecentRow>(soql(select)));
 		return {
 			ok: true,
 			messages: result.records.map((row) => mapRecentRow(row, 'Case', 'Case__c'))
