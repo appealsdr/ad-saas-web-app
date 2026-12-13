@@ -41,6 +41,8 @@ const row = (over: Record<string, unknown> = {}) => ({
 	CreatedDate: '2026-11-20T10:00:00.000Z',
 	Reply_To_Message__c: null,
 	Message_Read__c: null,
+	Urgent__c: false,
+	Client_Notified_At__c: null,
 	...over
 });
 
@@ -110,7 +112,9 @@ describe('listAppMessages', () => {
 					displayName: 'Pat Seller',
 					senderContactId: CONTACT_ID,
 					replyToMessageId: null,
-					messageRead: null
+					messageRead: null,
+					urgent: false,
+					clientNotifiedAt: null
 				})
 			]);
 		}

@@ -36,6 +36,8 @@
 		shortDescription: string | null;
 		instructions: string | null;
 		acceptedFormats: string[];
+		/** Urgent__c; only shown when `showUrgent` is set. */
+		urgent?: boolean;
 		uploaded: boolean;
 		upload: RequiredFileUpload | null;
 		/** Every upload in the slot, newest first (only filled where multi-file is supported). */
@@ -50,6 +52,8 @@
 	export let uploadError: string | null = null;
 	/** Allow several files per required file (needs server support: `docId` on clear, many `file` parts on upload). */
 	export let multiple = false;
+	/** Show an "Urgent" badge on urgent files (Case page only; store pages leave it off). */
+	export let showUrgent = false;
 	/** Shown in the upload screen's breadcrumb, e.g. "Case 00012418". */
 	export let contextLabel = 'Documents';
 	/** Max files shown per required file in the list; the rest are behind "+N more" (opens the upload screen). */
@@ -277,6 +281,7 @@
 			<div class="rf-info">
 				<div class="rf-name-row">
 					<button type="button" class="rf-name-btn" title="Open documents" on:click={() => openUpload(f)}>{f.name}</button>
+					{#if showUrgent && f.urgent}<span class="rf-urgent">Urgent</span>{/if}
 					{#if ups.length}<span class="rf-count" title={`${ups.length} uploaded file${ups.length === 1 ? '' : 's'}`}>{ups.length}</span>{/if}
 				</div>
 				{#if f.shortDescription}<div class="rf-desc">{f.shortDescription}</div>{/if}
@@ -566,6 +571,10 @@
 		position: relative; z-index: 1; flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px;
 		display: inline-flex; align-items: center; justify-content: center; border-radius: 999px;
 		background: var(--navy); color: #fff; font-size: 11px; font-weight: 700; line-height: 1;
+	}
+	.rf-urgent {
+		font-size: 10px; font-weight: 700; line-height: 1; padding: 2px 6px; border-radius: 4px;
+		background: #fdecea; border: 1px solid #c0392b; color: #8a1f14;
 	}
 	.rf-name-btn {
 		display: block; text-align: left; background: none; border: none; padding: 0;

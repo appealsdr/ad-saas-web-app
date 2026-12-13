@@ -37,6 +37,8 @@ export interface RequiredFile {
 	acceptedFormats: string[]; // e.g. ['pdf','doc','docx']
 	createdAt: string;
 	uploaded: boolean;
+	/** Urgent__c — Salesforce marks this file as needed urgently. False when the org lacks the field. */
+	urgent: boolean;
 	upload: RequiredFileVersion | null; // current uploaded file (Last_Version__r)
 	example: RequiredFileVersion | null; // template example (Document_Template__r.Last_Version__r)
 }
@@ -60,12 +62,13 @@ interface RequiredFileRow {
 	Accepted_Format__c: string | null; // multi-select → "pdf;doc;docx"
 	CreatedDate: string;
 	File_Uploaded__c: boolean | null;
+	Urgent__c?: boolean | null; // absent when the org has not deployed the field
 	Last_Version__c: string | null;
 	Last_Version__r: SfDocRel | null;
 	Document_Template__r: { Last_Version__c?: string | null; Last_Version__r?: SfDocRel | null } | null;
 }
 
-const SELECT_FIELDS = `
+const LEGACY_SELECT_FIELDS = `
 	Id, Name, Short_Description__c, Instructions__c, Accepted_Format__c, CreatedDate, File_Uploaded__c,
 	Last_Version__c,
 	Last_Version__r.Id, Last_Version__r.File_Name__c, Last_Version__r.File_Extension__c,
@@ -76,6 +79,22 @@ const SELECT_FIELDS = `
 	Document_Template__r.Last_Version__r.File_Extension__c, Document_Template__r.Last_Version__r.Content_Type__c,
 	Document_Template__r.Last_Version__r.S3_Key__c, Document_Template__r.Last_Version__r.S3_Bucket__c
 `.trim();
+const SELECT_FIELDS = `${LEGACY_SELECT_FIELDS}, Urgent__c`;
+
+/**
+ * Runs a query with the full field list; if Salesforce rejects Urgent__c (org not deployed yet)
+ * it runs again without it. Any other error propagates.
+ */
+async function withUrgentField<T>(run: (fields: string) => Promise<T>): Promise<T> {
+	try {
+		return await run(SELECT_FIELDS);
+	} catch (e) {
+		const missingField =
+			e instanceof SalesforceApiError && e.errorCode === 'INVALID_FIELD' && e.message.includes('Urgent__c');
+		if (!missingField) throw e;
+		return run(LEGACY_SELECT_FIELDS);
+	}
+}
 
 function parseFormats(raw: string | null): string[] {
 	if (!raw) return [];
@@ -107,6 +126,7 @@ function mapRow(r: RequiredFileRow): RequiredFile {
 		instructions: r.Instructions__c,
 		acceptedFormats: parseFormats(r.Accepted_Format__c),
 		createdAt: r.CreatedDate,
+		urgent: r.Urgent__c === true,
 		uploaded: !!r.File_Uploaded__c || !!upload,
 		upload,
 		example: r.Document_Template__r?.Last_Version__c
@@ -119,9 +139,10 @@ type ListResult = { ok: true; files: RequiredFile[] } | { ok: false; error: stri
 
 async function listBy(field: 'Case__c' | 'Store__c', sfId: string): Promise<ListResult> {
 	if (!isSalesforceId(sfId)) return { ok: true, files: [] };
-	const soql = `SELECT ${SELECT_FIELDS} FROM ${REQUIRED_FILE_OBJECT} WHERE ${field} = ${soqlString(sfId)} ORDER BY Name ASC LIMIT 200`;
+	const soql = (fields: string) =>
+		`SELECT ${fields} FROM ${REQUIRED_FILE_OBJECT} WHERE ${field} = ${soqlString(sfId)} ORDER BY Name ASC LIMIT 200`;
 	try {
-		const result = await sfdcQuery<RequiredFileRow>(soql);
+		const result = await withUrgentField((fields) => sfdcQuery<RequiredFileRow>(soql(fields)));
 		return { ok: true, files: result.records.map(mapRow) };
 	} catch (e) {
 		const errorMessage = e instanceof Error ? e.message : String(e);
@@ -188,9 +209,11 @@ async function runBatch(
 }
 
 function selectWhere(field: 'Case__c' | 'Store__c', where: string) {
-	return sfdcQuery<RequiredFileRow & Record<string, unknown>>(
-		`SELECT ${field}, ${SELECT_FIELDS} FROM ${REQUIRED_FILE_OBJECT} WHERE ${where} ORDER BY Name ASC LIMIT 1000`,
-		{ paginate: true }
+	return withUrgentField((fields) =>
+		sfdcQuery<RequiredFileRow & Record<string, unknown>>(
+			`SELECT ${field}, ${fields} FROM ${REQUIRED_FILE_OBJECT} WHERE ${where} ORDER BY Name ASC LIMIT 1000`,
+			{ paginate: true }
+		)
 	);
 }
 
