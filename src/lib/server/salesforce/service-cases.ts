@@ -107,7 +107,7 @@ export async function listCasesForContract(
 ): Promise<{ ok: true; cases: CaseSummary[] } | { ok: false; error: string }> {
 	if (!isSalesforceId(sfdcContractId)) return { ok: true, cases: [] };
 	const soql = `
-		SELECT Id, CaseNumber, Subject, Status, Priority, CreatedDate, LastModifiedDate, RecordType.Name,
+		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority, CreatedDate, LastModifiedDate, RecordType.Name,
 		       Order_ID__c, ASIN__c
 		FROM ${CASE_OBJECT}
 		WHERE Contract__c = ${soqlString(sfdcContractId)}
@@ -120,6 +120,7 @@ export async function listCasesForContract(
 			CaseNumber: string;
 			Subject: string | null;
 			Status: string;
+			IsClosed?: boolean;
 			Priority: string | null;
 			CreatedDate: string;
 			LastModifiedDate: string;
@@ -134,6 +135,7 @@ export async function listCasesForContract(
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
 				Status: r.Status,
+				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,

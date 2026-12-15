@@ -3,41 +3,30 @@
  * opens. Pure functions only — shared by the page, the API and the tests.
  *
  * A view = record types (Salesforce RecordType.Name, "Service" in the UI) + status
- * groups + columns + default layout. Two standard views (Open, Closed) are built
- * in; users add personal views, or views shared with their account.
+ * groups + exact Salesforce statuses ("Detailed status") + columns + default
+ * layout. Two standard views (Open, Closed) are built in; users add personal
+ * views, or views shared with their account.
  *
  * The URL can carry a "draft": a change to the active view's filters that is not
- * saved yet (`types=` / `status=`). A draft key that equals the view's own value is
- * dropped from the URL.
+ * saved yet (`types=` / `status=` / `sfstatus=`). A draft key that equals the
+ * view's own value is dropped from the URL.
  */
-import { DEFAULT_VIEW_ID, isResolved, isWaitingOnClient, filterIssues, type CaseViewMode, type IssueRow } from './case-list';
+import { DEFAULT_VIEW_ID, filterIssues, type CaseViewMode, type IssueRow } from './case-list';
+import {
+	STATUS_GROUPS,
+	caseStatusGroup,
+	emptyGroupCounts,
+	matchesExactStatus,
+	normalizeExactStatuses,
+	normalizeStatusGroups,
+	statusGroupLabel,
+	statusGroupOf,
+	statusGroupsForId,
+	type CaseStatusFields,
+	type StatusGroup
+} from './case-status';
 
-export { DEFAULT_VIEW_ID };
-
-// ─── Status groups ──────────────────────────────────────────────────────
-
-export type StatusGroup = 'open' | 'in_progress' | 'waiting' | 'resolved';
-
-export const STATUS_GROUPS: readonly { id: StatusGroup; label: string }[] = [
-	{ id: 'open', label: 'Open' },
-	{ id: 'in_progress', label: 'In progress' },
-	{ id: 'waiting', label: 'Waiting on client' },
-	{ id: 'resolved', label: 'Resolved' }
-];
-const GROUP_IDS = new Set<string>(STATUS_GROUPS.map((g) => g.id));
-
-export function statusGroupLabel(group: StatusGroup): string {
-	return STATUS_GROUPS.find((g) => g.id === group)?.label ?? group;
-}
-
-/** Every status belongs to exactly one group; anything unrecognised counts as open. */
-export function statusGroupOf(status: string): StatusGroup {
-	if (isResolved(status)) return 'resolved';
-	if (isWaitingOnClient(status)) return 'waiting';
-	const s = status.toLowerCase();
-	if (s.includes('progress') || s.includes('working')) return 'in_progress';
-	return 'open';
-}
+export { DEFAULT_VIEW_ID, STATUS_GROUPS, statusGroupLabel, statusGroupOf, type StatusGroup };
 
 // ─── Columns ────────────────────────────────────────────────────────────
 
@@ -67,6 +56,8 @@ export interface CaseViewFilters {
 	recordTypes: string[];
 	/** Status groups; empty = any. */
 	statuses: StatusGroup[];
+	/** Exact Salesforce Case.Status values ("Detailed status"); empty = any. Combines with `statuses` by "and". */
+	sfStatuses: string[];
 }
 
 export interface CaseView extends CaseViewFilters {
@@ -81,8 +72,8 @@ export interface CaseView extends CaseViewFilters {
 }
 
 export const SYSTEM_VIEWS: readonly CaseView[] = [
-	{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting'], columns: [...ALL_COLUMNS], layout: null, editable: false },
-	{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['resolved'], columns: [...ALL_COLUMNS], layout: null, editable: false }
+	{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'], sfStatuses: [], columns: [...ALL_COLUMNS], layout: null, editable: false },
+	{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['closed'], sfStatuses: [], columns: [...ALL_COLUMNS], layout: null, editable: false }
 ];
 
 export function allViews(custom: readonly CaseView[]): CaseView[] {
@@ -95,12 +86,13 @@ export function findView(views: readonly CaseView[], id: string | null | undefin
 
 // ─── Filtering ──────────────────────────────────────────────────────────
 
-type Filterable = Pick<IssueRow, 'Status' | 'recordTypeName'>;
+type Filterable = CaseStatusFields & Pick<IssueRow, 'recordTypeName'>;
 
 const norm = (s: string) => s.trim().toLowerCase();
 
 export function matchesFilters(c: Filterable, f: CaseViewFilters): boolean {
-	if (f.statuses.length && !f.statuses.includes(statusGroupOf(c.Status))) return false;
+	if (f.statuses.length && !f.statuses.includes(caseStatusGroup(c))) return false;
+	if (!matchesExactStatus(c, f.sfStatuses)) return false;
 	if (f.recordTypes.length) {
 		const t = c.recordTypeName ? norm(c.recordTypeName) : null;
 		if (t === null || !f.recordTypes.some((r) => norm(r) === t)) return false;
@@ -135,6 +127,7 @@ export function recordTypeOptions(issues: readonly Pick<IssueRow, 'recordTypeNam
 export interface CaseViewDraft {
 	recordTypes?: string[];
 	statuses?: StatusGroup[];
+	sfStatuses?: string[];
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
@@ -143,7 +136,8 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 export function effectiveFilters(view: CaseView, draft: CaseViewDraft): CaseViewFilters {
 	return {
 		recordTypes: draft.recordTypes ?? view.recordTypes,
-		statuses: draft.statuses ?? view.statuses
+		statuses: draft.statuses ?? view.statuses,
+		sfStatuses: draft.sfStatuses ?? view.sfStatuses
 	};
 }
 
@@ -152,12 +146,13 @@ export function normalizeDraft(view: CaseView, draft: CaseViewDraft): CaseViewDr
 	const out: CaseViewDraft = {};
 	if (draft.recordTypes && !sameSet(draft.recordTypes, view.recordTypes)) out.recordTypes = draft.recordTypes;
 	if (draft.statuses && !sameSet(draft.statuses, view.statuses)) out.statuses = draft.statuses;
+	if (draft.sfStatuses && !sameSet(draft.sfStatuses, view.sfStatuses)) out.sfStatuses = draft.sfStatuses;
 	return out;
 }
 
 export function isDraftModified(view: CaseView, draft: CaseViewDraft): boolean {
 	const n = normalizeDraft(view, draft);
-	return n.recordTypes !== undefined || n.statuses !== undefined;
+	return n.recordTypes !== undefined || n.statuses !== undefined || n.sfStatuses !== undefined;
 }
 
 /** Status groups that are selectable as chips in this view. */
@@ -186,17 +181,24 @@ export function countByStatusGroup(
 	filters: CaseViewFilters,
 	query: string
 ): Record<StatusGroup, number> {
-	const counts: Record<StatusGroup, number> = { open: 0, in_progress: 0, waiting: 0, resolved: 0 };
-	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query)) counts[statusGroupOf(c.Status)]++;
+	const counts = emptyGroupCounts();
+	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query)) counts[caseStatusGroup(c)]++;
 	return counts;
 }
 
 // ─── URL ────────────────────────────────────────────────────────────────
 
+/** Old ids ("waiting", "resolved") still in bookmarked links map to their group. */
 export function parseStatusGroups(value: string | null): StatusGroup[] | undefined {
 	if (value === null) return undefined;
 	if (value === 'all') return undefined; // legacy "All" badge
-	return value.split(',').filter((g): g is StatusGroup => GROUP_IDS.has(g));
+	return normalizeStatusGroups(value.split(','));
+}
+
+/** `sfstatus=Draft|New`: exact Salesforce statuses, in the table's spelling. */
+export function parseExactStatuses(value: string | null): string[] | undefined {
+	if (value === null) return undefined;
+	return normalizeExactStatuses(value.split('|'));
 }
 
 export function parseRecordTypes(value: string | null): string[] | undefined {
@@ -208,7 +210,9 @@ export function parseDraft(params: URLSearchParams): CaseViewDraft {
 	const draft: CaseViewDraft = {};
 	const statuses = parseStatusGroups(params.get('status'));
 	const recordTypes = parseRecordTypes(params.get('types'));
+	const sfStatuses = parseExactStatuses(params.get('sfstatus'));
 	if (statuses !== undefined) draft.statuses = statuses;
+	if (sfStatuses !== undefined) draft.sfStatuses = sfStatuses;
 	if (recordTypes !== undefined) draft.recordTypes = recordTypes;
 	return draft;
 }
@@ -229,12 +233,14 @@ export interface CaseViewInput {
 	scope: 'personal' | 'shared';
 	recordTypes: string[];
 	statuses: StatusGroup[];
+	sfStatuses: string[];
 	columns: CaseColumnId[];
 	layout: CaseViewMode;
 }
 
 export const MAX_VIEW_NAME = 60;
 export const MAX_RECORD_TYPES = 50;
+export const MAX_SF_STATUSES = 50;
 export const MAX_VIEWS_PER_USER = 25;
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -258,12 +264,19 @@ export function parseCaseViewInput(body: unknown): { ok: true; value: CaseViewIn
 	const recordTypes = [...new Set(b.recordTypes.map((t) => t.trim()).filter(Boolean))];
 	if (recordTypes.some((t) => t.length > 100 || t.includes('|'))) return { ok: false, error: 'Invalid services.' };
 
-	if (!isStringArray(b.statuses) || b.statuses.some((s) => !GROUP_IDS.has(s))) return { ok: false, error: 'Invalid statuses.' };
-	const statuses = STATUS_GROUPS.map((g) => g.id).filter((g) => (b.statuses as string[]).includes(g));
+	if (!isStringArray(b.statuses) || b.statuses.some((s) => statusGroupsForId(s).length === 0)) return { ok: false, error: 'Invalid statuses.' };
+	const statuses = normalizeStatusGroups(b.statuses);
+
+	// Optional: views saved before "Detailed status" existed send none.
+	const rawSf = b.sfStatuses ?? [];
+	if (!isStringArray(rawSf) || rawSf.length > MAX_SF_STATUSES || rawSf.some((s) => s.length > 100 || s.includes('|'))) {
+		return { ok: false, error: 'Invalid detailed statuses.' };
+	}
+	const sfStatuses = normalizeExactStatuses(rawSf);
 
 	if (!isStringArray(b.columns) || b.columns.some((c) => !COLUMN_IDS.has(c))) return { ok: false, error: 'Invalid columns.' };
 	const wanted = new Set<string>([...(b.columns as string[]), 'number']);
 	const columns = ALL_COLUMNS.filter((c) => wanted.has(c));
 
-	return { ok: true, value: { name, scope, recordTypes, statuses, columns, layout } };
+	return { ok: true, value: { name, scope, recordTypes, statuses, sfStatuses, columns, layout } };
 }

@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { matchesIssueFilter, isWaitingOnClient, type IssueFilter } from '$lib/cases/case-list';
+	import { ISSUE_FILTERS, matchesIssueFilter, type IssueFilter } from '$lib/cases/case-list';
+	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import RequiredFiles from '$components/files/RequiredFiles.svelte';
+	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import CaseStepsCell from '$components/cases/CaseStepsCell.svelte';
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import type { PageData, ActionData } from './$types';
@@ -63,17 +65,6 @@
 	$: spapiBanner = $page.url.searchParams.get('spapi'); // 'connected' | 'denied' | 'error' | null
 	$: if (form?.error) editing = true;
 
-	// ── Status → mockup badge classes ──
-	const CASE_STATUS_BADGE: Record<string, string> = {
-		new: 'badge-orange', open: 'badge-orange',
-		working: 'badge-blue', 'in progress': 'badge-blue', 'in progress - tech': 'badge-blue',
-		'waiting on client': 'badge-red', waiting: 'badge-red', pending: 'badge-red',
-		closed: 'badge-green', resolved: 'badge-green'
-	};
-	function badgeClass(status: string): string {
-		return CASE_STATUS_BADGE[status.toLowerCase()] ?? 'badge-grey';
-	}
-
 	// ── Formatters ──
 	function fmtDateShort(iso: string | null | undefined) {
 		if (!iso) return '—';
@@ -101,13 +92,13 @@
 		paid: ['Paid', '#DCFCE7', '#15803d'], due: ['Due', '#FEF3C7', '#92400e'], failed: ['Action required', '#FEE2E2', '#b91c1c'],
 		closed: ['Closed', '#F1F5F9', '#475569'], inactive: ['Not Active', '#F1F5F9', '#475569'], ready: ['Ready to pay', '#DBEAFE', '#1d4ed8']
 	};
-	$: filteredCases = (data.cases ?? []).filter((c) => matchesIssueFilter(c.Status, issueFilter));
+	$: filteredCases = (data.cases ?? []).filter((c) => matchesIssueFilter(c, issueFilter));
 
 	// ── Counts for the financial overview — from Salesforce Store__c rollups,
 	//    falling back to a local tally only if the SF field came back null
 	//    (e.g. not yet configured in this org). ──
-	$: localResolvedCount = (data.cases ?? []).filter((c) => /closed|resolved/i.test(c.Status)).length;
-	$: localOpenCount = (data.cases ?? []).filter((c) => !/closed|resolved/i.test(c.Status)).length;
+	$: localResolvedCount = (data.cases ?? []).filter(isClosedCase).length;
+	$: localOpenCount = (data.cases ?? []).filter((c) => !isClosedCase(c)).length;
 	$: localTotalCount = (data.cases ?? []).length;
 
 	$: resolvedCount = data.metrics.totalClosedCases ?? localResolvedCount;
@@ -267,7 +258,7 @@
 		<div class="hero-rev">
 			<span class="rev-label">Revenue recovered</span>
 			<span class="rev-amount">${revenueRecovered.toLocaleString()}</span>
-			<span class="rev-sub">{resolvedCount} resolved · {openCount} open · {totalCount} total</span>
+			<span class="rev-sub">{resolvedCount} closed · {openCount} open · {totalCount} total</span>
 		</div>
 	</section>
 
@@ -385,11 +376,9 @@
 			</div>
 		{:else}
 			<div class="qf-row">
-				<button class="qf" class:active={issueFilter === 'all'}         on:click={() => (issueFilter = 'all')}>All</button>
-				<button class="qf" class:active={issueFilter === 'open'}        on:click={() => (issueFilter = 'open')}>Open</button>
-				<button class="qf" class:active={issueFilter === 'in_progress'} on:click={() => (issueFilter = 'in_progress')}>In Progress</button>
-				<button class="qf" class:active={issueFilter === 'waiting'}     on:click={() => (issueFilter = 'waiting')}>Waiting</button>
-				<button class="qf" class:active={issueFilter === 'resolved'}    on:click={() => (issueFilter = 'resolved')}>Resolved</button>
+				{#each ISSUE_FILTERS as f (f.id)}
+					<button class="qf" class:active={issueFilter === f.id} on:click={() => (issueFilter = f.id)}>{f.label}</button>
+				{/each}
 			</div>
 			<table class="data-table">
 				<thead>
@@ -406,17 +395,17 @@
 				<tbody>
 					{#each filteredCases as c (c.Id)}
 						<tr
-							class:row-waiting={isWaitingOnClient(c.Status)}
+							class:row-waiting={isWaitingOnClientCase(c)}
 							on:click={() => location.assign(`/stores/${data.store.id}/issues/${c.Id}`)}
 						>
 							<td>
 								<strong>{c.CaseNumber}</strong>
-								<CaseStepsCell steps={c.steps} closed={/closed|resolved/i.test(c.Status)} />
+								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
 							<td>{c.orderId ?? '—'}</td>
 							<td>{c.asin ?? '—'}</td>
 							<td>{c.recordTypeName ?? '—'}</td>
-							<td><span class={`badge ${badgeClass(c.Status)}`}>{c.Status}</span></td>
+							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 							<td>{fmtDateShort(c.LastModifiedDate)}</td>
 						</tr>

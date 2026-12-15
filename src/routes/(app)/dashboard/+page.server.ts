@@ -5,27 +5,37 @@
  *   - Salesforce Case_Message__c (most recent, across all those cases)
  *   - Salesforce Case_File__c (pending only, across all those cases)
  *
+ * Every Salesforce rollup is filtered by the Store → Account relationship, not by a
+ * list of record Ids, so the query size does not grow with the number of cases.
+ *
  * Each SF source can fail independently — the page renders with whatever is
  * available and surfaces non-fatal errors inline.
  */
 import { redirect } from '@sveltejs/kit';
+import { countByGroup, isClosedCase } from '$lib/cases/case-status';
 import type { PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
 import {
+	listCasesForAccount,
 	listCasesForStores,
+	listRecentMessagesForAccount,
 	listRecentMessagesForCases,
+	listRequiredFilesForAccountCases,
+	listRequiredFilesForAccountStores,
 	listRequiredFilesForStores,
 	listRequiredFilesForCases,
+	listOnboardingStatusForAccount,
 	listOnboardingStatusForCases,
 	getCaseSteps
 } from '$lib/server/salesforce';
+import { isSalesforceId } from '$lib/server/salesforce/soql';
 import { listOutstandingContracts } from '$lib/server/payments/outstanding';
 import { sanitizeMessageHtml } from '$lib/server/sanitize';
 
 const RECENT_CASES_LIMIT = 6;
 const RECENT_COMMENTS_LIMIT = 6;
 const REQUIRED_FILES_LIMIT = 8;
-// Cap how many cases we roll required files up for (SOQL IN-clause length).
+// Fallback only (account has no linked Salesforce account): cap on the Id-list rollups.
 const CASE_SCAN_LIMIT = 200;
 
 interface DashRequiredFile {
@@ -60,21 +70,6 @@ interface StoreRow {
 	spn_access_granted: boolean | null;
 }
 
-function isResolved(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('closed') || s.includes('resolved');
-}
-function isInProgress(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('progress') || s.includes('working');
-}
-function isWaiting(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('waiting') || s.includes('pending') || s.includes('awaiting');
-}
-function isOpen(status: string): boolean {
-	return !isResolved(status);
-}
 function startOfMonth(): number {
 	const d = new Date();
 	d.setUTCDate(1);
@@ -116,7 +111,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// ── SF rollups (parallel) ──
 	const ctx = { userId: locals.user.id, accountId: user?.account_id ?? undefined };
-	const casesResult = await listCasesForStores(sfdcStoreIds, ctx);
+	// Salesforce account Id comes from our own accounts row, never from the request.
+	const sfdcAccountId = isSalesforceId(account?.sfdc_account_id) ? account.sfdc_account_id : null;
+	const casesResult = sfdcAccountId
+		? await listCasesForAccount(sfdcAccountId, ctx)
+		: await listCasesForStores(sfdcStoreIds, ctx);
 	const cases = casesResult.ok ? casesResult.cases : [];
 	const casesError = casesResult.ok ? null : casesResult.error;
 	const caseIds = cases.map((c) => c.Id);
@@ -134,14 +133,21 @@ export const load: PageServerLoad = async ({ locals }) => {
 	}
 
 	// ── Comments + Required files (Required_File__c across stores AND cases) ──
+	const noFiles = Promise.resolve({ ok: true as const, files: [] });
 	const [commentsResult, storeFilesResult, caseFilesResult] = await Promise.all([
-		listRecentMessagesForCases(caseIds, RECENT_COMMENTS_LIMIT, ctx),
-		sfdcStoreIds.length
-			? listRequiredFilesForStores(sfdcStoreIds)
-			: Promise.resolve({ ok: true as const, files: [] }),
-		caseIds.length
-			? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
-			: Promise.resolve({ ok: true as const, files: [] })
+		sfdcAccountId
+			? listRecentMessagesForAccount(sfdcAccountId, RECENT_COMMENTS_LIMIT, ctx)
+			: listRecentMessagesForCases(caseIds.slice(0, CASE_SCAN_LIMIT), RECENT_COMMENTS_LIMIT, ctx),
+		sfdcAccountId
+			? listRequiredFilesForAccountStores(sfdcAccountId)
+			: sfdcStoreIds.length
+				? listRequiredFilesForStores(sfdcStoreIds)
+				: noFiles,
+		sfdcAccountId
+			? listRequiredFilesForAccountCases(sfdcAccountId)
+			: caseIds.length
+				? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
+				: noFiles
 	]);
 
 	// Consolidate pending (not-yet-uploaded) required files across both contexts.
@@ -203,8 +209,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 	}
 
 	// ── Action required: pending files + onboarding info, grouped per store / case ──
-	const openCaseIds = cases.filter((c) => !isResolved(c.Status)).map((c) => c.Id);
-	const onboardingStatus = await listOnboardingStatusForCases(openCaseIds.slice(0, CASE_SCAN_LIMIT));
+	const openCaseIds = cases.filter((c) => !isClosedCase(c)).map((c) => c.Id);
+	const onboardingStatus = sfdcAccountId
+		? await listOnboardingStatusForAccount(sfdcAccountId)
+		: await listOnboardingStatusForCases(openCaseIds.slice(0, CASE_SCAN_LIMIT));
 
 	const actionMap = new Map<string, DashAction>();
 	for (const f of pendingRequired) {
@@ -253,16 +261,19 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// ── Stats ──
 	const monthStart = startOfMonth();
+	const byGroup = countByGroup(cases);
 	const stats = {
 		totalStores: stores.length,
 		connectedStores: stores.filter((s) => s.spapi_status === 'connected').length,
 		spnStores: stores.filter((s) => s.spn_access_granted === true).length,
 		totalCases: cases.length,
-		openCases: cases.filter((c) => isOpen(c.Status)).length,
-		inProgressCases: cases.filter((c) => isInProgress(c.Status)).length,
-		waitingCases: cases.filter((c) => isWaiting(c.Status)).length,
-		resolvedThisMonth: cases.filter(
-			(c) => isResolved(c.Status) && new Date(c.LastModifiedDate).getTime() >= monthStart
+		// Every group except Closed; the parts below are subsets of it.
+		openCases: cases.length - byGroup.closed,
+		inProgressCases: byGroup.in_progress,
+		waitingOnClientCases: byGroup.waiting_client,
+		waitingOnAmazonCases: byGroup.waiting_amazon,
+		closedThisMonth: cases.filter(
+			(c) => isClosedCase(c) && new Date(c.LastModifiedDate).getTime() >= monthStart
 		).length,
 		// Total outstanding actions (pending files + missing onboarding info).
 		pendingFiles: actionSummary.todos
@@ -277,7 +288,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.slice(0, RECENT_CASES_LIMIT);
 	// Outstanding documents / onboarding info for the open cases shown in the table.
 	const recentSteps = await getCaseSteps(
-		recentCasesBase.filter((c) => !/closed|resolved/i.test(c.Status)).map((c) => c.Id)
+		recentCasesBase.filter((c) => !isClosedCase(c)).map((c) => c.Id)
 	);
 	const recentCases = recentCasesBase
 		.map((c) => ({
@@ -286,6 +297,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			Subject: c.Subject,
 			recordTypeName: c.recordTypeName,
 			Status: c.Status,
+			isClosed: c.isClosed,
 			Priority: c.Priority,
 			orderId: c.orderId,
 			asin: c.asin,

@@ -6,9 +6,11 @@ import CaseCompactList from '../../src/lib/components/cases/CaseCompactList.svel
 import CaseListToolbar from '../../src/lib/components/cases/CaseListToolbar.svelte';
 import CaseListStatus from '../../src/lib/components/cases/CaseListStatus.svelte';
 import CaseWorkspace from '../../src/lib/components/cases/CaseWorkspace.svelte';
+import CaseViewBuilder from '../../src/lib/components/cases/CaseViewBuilder.svelte';
+import { exactStatusOptions } from '../../src/lib/cases/case-status';
 
 const row = (over: Record<string, unknown> = {}) => ({
-	Id: '500A', CaseNumber: '00012', Subject: 'Listing removed', Status: 'In Progress', Priority: 'High',
+	Id: '500A', CaseNumber: '00012', Subject: 'Listing removed', Status: 'In Progress - Tech', Priority: 'High',
 	CreatedDate: '2026-01-02T00:00:00Z', LastModifiedDate: '2026-01-03T00:00:00Z', recordTypeName: 'Appeal',
 	sfdcStoreId: 'sf', localStoreId: 'store-1', storeName: 'Acme', ...over
 });
@@ -46,8 +48,9 @@ describe('CaseCompactList', () => {
 		expect(open).toMatch(/Required Files: (<!--[^>]*-->)*Invoice/);
 		expect(list('Closed')).not.toMatch(/Onboarding information|Required Files/);
 	});
-	it('shows each status as a badge, for unlinked cases too', () => {
-		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress/g)).toHaveLength(2);
+	it('shows each status as its badge label, for unlinked cases too', () => {
+		expect(out.match(/badge badge-orange[^>]*>(<!--[^>]*-->)*In Progress</g)).toHaveLength(2);
+		expect(out).not.toContain('In Progress - Tech');
 	});
 	it('marks the selection and gives unlinked cases no link', () => {
 		expect(out.match(/aria-current="true"/g)).toHaveLength(1);
@@ -59,14 +62,14 @@ describe('CaseCompactList', () => {
 
 describe('toolbar and states', () => {
 	const views = [
-		{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting'], columns: [], layout: null, editable: false },
-		{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['resolved'], columns: [], layout: null, editable: false },
+		{ id: 'open', name: 'Open', kind: 'system', recordTypes: [], statuses: ['open', 'in_progress', 'waiting_client', 'waiting_amazon'], columns: [], layout: null, editable: false },
+		{ id: 'closed', name: 'Closed', kind: 'system', recordTypes: [], statuses: ['closed'], columns: [], layout: null, editable: false },
 		{ id: 'v1', name: 'Suspensions', kind: 'shared', recordTypes: ['Suspension'], statuses: [], columns: [], layout: 'table', editable: true }
 	];
 	const toolbar = (over: Record<string, unknown> = {}) =>
 		html(CaseListToolbar, {
-			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [] },
-			statusCounts: { open: 1, in_progress: 1, waiting: 0, resolved: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
+			views, activeView: views[0], viewCounts: { open: 2, closed: 1, v1: 4 }, filters: { recordTypes: [], statuses: [], sfStatuses: [] },
+			statusCounts: { open: 1, in_progress: 1, waiting_client: 2, waiting_amazon: 3, closed: 0 }, view: 'split', query: 'abc', shownCount: 1, totalCount: 2, storesTotal: 1, ...over
 		});
 	it('shows standard and saved views as tabs, the active one pressed', () => {
 		const out = toolbar();
@@ -76,10 +79,20 @@ describe('toolbar and states', () => {
 		expect(out).toMatch(/class="tab[^"]*active[^"]*"[^>]*aria-pressed="true"/);
 	});
 	it('offers only the view\'s own statuses as chips, with counts', () => {
+		const chips = (out: string) =>
+			[...out.matchAll(/class="dot dot-([a-z_]+)[^"]*"[^>]*><\/span>(?:<!--[^>]*-->)*([^<]+)<span class="c[^"]*">(?:<!--[^>]*-->)*(\d+)/g)]
+				.map((m) => [m[1], m[2], Number(m[3])]);
+		expect(chips(toolbar())).toEqual([
+			['open', 'Open', 1], ['in_progress', 'In Progress', 1], ['waiting_client', 'Waiting on Client', 2], ['waiting_amazon', 'Waiting on Amazon', 3]
+		]);
+		expect(chips(toolbar({ activeView: views[1] }))).toEqual([['closed', 'Closed', 0]]);
+	});
+	it('has a Detailed status filter next to Service, showing what is picked', () => {
 		const out = toolbar();
-		expect(out).toContain('Waiting on client');
-		expect(out).not.toContain('Resolved');
-		expect(toolbar({ activeView: views[1] })).toContain('Resolved');
+		expect(out.indexOf('Service:')).toBeLessThan(out.indexOf('Detailed status:'));
+		expect(out).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*Any/);
+		expect(toolbar({ filters: { recordTypes: [], statuses: [], sfStatuses: ['Draft'] } })).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*Draft/);
+		expect(toolbar({ filters: { recordTypes: [], statuses: [], sfStatuses: ['Draft', 'New'] } })).toMatch(/Detailed status: <strong[^>]*>(<!--[^>]*-->)*2 selected/);
 	});
 	it('marks the layout switch and shows Edit view only for views the user can edit', () => {
 		expect(toolbar()).toContain('aria-label="Layout"');
@@ -120,5 +133,25 @@ describe('CaseWorkspace', () => {
 		expect(split).toContain('Open full page');
 		expect(split).toContain('href="/stores/store-1/issues/500A"');
 		expect(split).toContain('Back to cases');
+	});
+});
+
+describe('CaseViewBuilder', () => {
+	const builder = (initial: Record<string, unknown> = {}) =>
+		html(CaseViewBuilder, {
+			editing: null, initial, serviceOptions: ['Appeal'], countFor: () => 0, onSave: async () => null, onClose: () => {},
+			exactStatusOptionsFor: (groups: never[], selected: string[]) => exactStatusOptions(groups, [], selected)
+		});
+	it('offers every Salesforce status as a Detailed status, under its badge', () => {
+		const out = builder();
+		expect(out).toContain('Detailed status');
+		for (const s of ['Draft', 'Assigned', 'In Progress - Tech', 'Waiting on Amazon', 'Canceled - AppealsDr', 'Closed - No Resolution', 'Resolved']) {
+			expect(out).toMatch(new RegExp(`>(<!--[^>]*-->)*${s}(<!--[^>]*-->)*</label>`));
+		}
+	});
+	it('narrows the choices to the chosen status groups and marks the picked ones', () => {
+		const out = builder({ statuses: ['waiting_amazon'], sfStatuses: ['Waiting on Amazon'] });
+		expect(out).not.toContain('Canceled - Client');
+		expect(out).toMatch(/class="pill [^"]*\bon"><input type="checkbox" checked=""[^>]*\/>(<!--[^>]*-->)*Waiting on Amazon<\/label><!--\]--><\/div>/);
 	});
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Topbar from '$components/layout/Topbar.svelte';
+	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import type { PageData } from './$types';
 
 	export let data: PageData;
@@ -30,13 +31,6 @@
 	}
 
 	$: subtotal = data.lineItems.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
-
-	function caseBadge(status: string): string {
-		const s = status.toLowerCase();
-		if (s.includes('closed') || s.includes('resolved')) return 'badge-green';
-		if (s.includes('waiting') || s.includes('pending')) return 'badge-orange';
-		return 'badge-grey';
-	}
 </script>
 
 <svelte:head><title>Contract {data.contract.stripePaymentIntentId} — Appeals Doctor</title></svelte:head>
@@ -216,7 +210,7 @@
 							<td>{c.Subject ?? '—'}</td>
 							<td class="mono">{c.orderId ?? '—'}</td>
 							<td class="mono">{c.asin ?? '—'}</td>
-							<td><span class={`badge ${caseBadge(c.Status)}`}>{c.Status}</span></td>
+							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 							<td>{fmtDateTime(c.LastModifiedDate)}</td>
 						</tr>
 					{/each}

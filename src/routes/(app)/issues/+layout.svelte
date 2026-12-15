@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * Account-wide Cases: view tabs (standard + saved), search, filters, and the
-	 * Table / Split layouts. `v` (saved view), `status` / `types` (unsaved filter
-	 * changes), `view` (layout) and `q` live in the URL; only the last explicit
+	 * Table / Split layouts. `v` (saved view), `status` / `types` / `sfstatus` (unsaved
+	 * filter changes), `view` (layout) and `q` live in the URL; only the last explicit
 	 * layout choice is remembered (localStorage).
 	 *
 	 * The visible list is always derived from the latest server data. In split view
@@ -18,6 +18,7 @@
 	import CaseListToolbar from '$components/cases/CaseListToolbar.svelte';
 	import CaseListStatus from '$components/cases/CaseListStatus.svelte';
 	import CaseViewBuilder from '$components/cases/CaseViewBuilder.svelte';
+	import CaseExportDialog from '$components/cases/CaseExportDialog.svelte';
 	import CaseTable from '$components/cases/CaseTable.svelte';
 	import CaseCompactList from '$components/cases/CaseCompactList.svelte';
 	import CaseSplitShell from '$components/cases/CaseSplitShell.svelte';
@@ -32,9 +33,11 @@
 		type CaseViewMode,
 		type IssueRow
 	} from '$lib/cases/case-list';
+	import { exactStatusOptions, normalizeExactStatuses } from '$lib/cases/case-status';
 	import {
 		allViews,
 		applyFilters,
+		availableStatuses,
 		countByStatusGroup,
 		countForFilters,
 		effectiveFilters,
@@ -52,6 +55,8 @@
 	} from '$lib/cases/case-views';
 	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
 	import { refreshCaseData } from '$lib/cases/refresh-client';
+	import { exportFormat, exportListQuery, hasDateRanges, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
+	import { browserTimeZone, downloadCaseExport } from '$lib/cases/case-export-client';
 	import type { LayoutData } from './$types';
 
 	export let data: LayoutData;
@@ -124,6 +129,8 @@
 	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
 	$: statusCounts = countByStatusGroup(issues, filters, query);
 	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
+	// Only the statuses this view's groups can show (Open view: Draft … Waiting on Amazon).
+	$: exactOptions = exactStatusOptions(availableStatuses(activeView), issues, filters.sfStatuses);
 	$: pendingCaseId =
 		$navigating?.to?.route.id === CASE_ROUTE ? ($navigating.to.params?.caseId ?? null) : null;
 	$: activeCaseId = pendingCaseId ?? routeCaseId;
@@ -136,7 +143,7 @@
 	function go(over: Partial<Parameters<typeof caseListHref>[0]> = {}) {
 		clearTimeout(searchTimer);
 		committedQuery = query;
-		goto(
+		return goto(
 			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, ...over }),
 			IN_PLACE
 		);
@@ -150,6 +157,7 @@
 		go({ view: next });
 	}
 	function selectView(id: string) {
+		checked = new Set();
 		const target = findView(views, id);
 		const next = resolveViewMode({ urlView: null, stored, viewLayout: target.layout });
 		go({ view: next, viewId: target.id, draft: {} });
@@ -158,6 +166,7 @@
 	const onToggleStatus = (g: StatusGroup) => withDraft({ statuses: toggleStatus(activeView, filters, g) });
 	const onClearStatus = () => withDraft({ statuses: activeView.statuses });
 	const onServices = (types: string[]) => withDraft({ recordTypes: types });
+	const onExactStatuses = (sfStatuses: string[]) => withDraft({ sfStatuses: normalizeExactStatuses(sfStatuses) });
 
 	// ── Saved views: create / update / delete ──
 	let builder: { editing: CaseView | null; initial: Partial<CaseViewInput> } | null = null;
@@ -198,7 +207,8 @@
 		const saved = r.json.view as CaseView;
 		upsert(saved);
 		builder = null;
-		go({ view: saved.layout ?? view, viewId: saved.id, draft: {} });
+		// Refresh after the navigation: an invalidate() started first would cancel it.
+		await go({ view: saved.layout ?? view, viewId: saved.id, draft: {} });
 		void invalidate(ISSUES_DEPENDENCY);
 		return null;
 	}
@@ -209,16 +219,83 @@
 		if (r.error) return r.error;
 		customViews = customViews.filter((v) => v.id !== editing.id);
 		builder = null;
-		if (editing.id === activeView.id) go({ viewId: 'open', draft: {}, view: resolveViewMode({ urlView: null, stored }) });
+		if (editing.id === activeView.id) await go({ viewId: 'open', draft: {}, view: resolveViewMode({ urlView: null, stored }) });
 		void invalidate(ISSUES_DEPENDENCY);
 		return null;
 	}
+	// ── Export: rows ticked in the table + the Export dialog ──
+	let checked = new Set<string>();
+	let exportOpen = false;
+	let exportInitialFormat: ExportFormat = 'pdf';
+	/** The dialog counts, and the server reads, the date ranges in this time zone. */
+	let exportTimeZone = 'UTC';
+	const FORMAT_KEY = 'cases:export-format:v1';
+
+	/** Ticks follow the list: a case that leaves it is unticked. */
+	function pruneChecked(rows: IssueRow[]) {
+		if (checked.size === 0) return;
+		const ids = new Set(rows.map((c) => c.Id));
+		const next = new Set([...checked].filter((id) => ids.has(id)));
+		if (next.size !== checked.size) checked = next;
+	}
+	$: pruneChecked(visible);
+	$: checkedIds = visible.filter((c) => checked.has(c.Id)).map((c) => c.Id);
+
+	function onCheck(id: string, on: boolean) {
+		const next = new Set(checked);
+		if (on) next.add(id);
+		else next.delete(id);
+		checked = next;
+	}
+	const onCheckAll = (on: boolean) => (checked = on ? new Set(visible.map((c) => c.Id)) : new Set());
+
+	function openExport() {
+		try {
+			const f = storage().getItem(FORMAT_KEY);
+			if (f === 'pdf' || f === 'csv' || f === 'xlsx') exportInitialFormat = f;
+		} catch {
+			/* ignore */
+		}
+		exportTimeZone = browserTimeZone();
+		exportOpen = true;
+	}
+	async function runExport(choice: ExportChoice): Promise<string | null> {
+		const ids = choice.selectedOnly ? checkedIds : undefined;
+		const res = await downloadCaseExport({
+			format: choice.format,
+			list: exportListQuery($page.url.searchParams, { viewId: activeView.id, query }),
+			columns: choice.columns,
+			...(ids ? { ids } : {}),
+			...(hasDateRanges(choice.dates) ? { dates: choice.dates } : {}),
+			timeZone: exportTimeZone
+		});
+		if (!res.ok) return res.error;
+		try {
+			storage().setItem(FORMAT_KEY, choice.format);
+		} catch {
+			/* ignore */
+		}
+		const n = res.count ?? (ids ? ids.length : visible.length);
+		announcement = `Exported ${n} case${n === 1 ? '' : 's'} as ${exportFormat(choice.format).label}.`;
+		if (choice.saveColumns && activeView.editable) {
+			// Every field of the view as it is, only the columns changed.
+			const input = { ...activeView, scope: activeView.kind, layout: activeView.layout ?? view, columns: choice.columns };
+			const r = await viewRequest(`/api/cases/views/${activeView.id}`, 'PATCH', input);
+			if (r.error || !r.json?.view) return `The file was exported, but the columns were not saved. ${r.error ?? ''}`.trim();
+			upsert(r.json.view as CaseView);
+			void invalidate(ISSUES_DEPENDENCY);
+		}
+		exportOpen = false;
+		return null;
+	}
+
 	$: toolbarProps = {
 		views,
 		activeView,
 		viewCounts,
 		filters,
 		serviceOptions,
+		exactStatusOptions: exactOptions,
 		statusCounts,
 		query,
 		view,
@@ -232,7 +309,9 @@
 		onEditView: openEditView,
 		onToggleStatus,
 		onClearStatus,
-		onServices
+		onServices,
+		onExactStatuses,
+		onExport: openExport
 	};
 
 	// ── Keep the URL explicit and consistent with the route ──
@@ -348,8 +427,22 @@
 			shownCount={visible.length}
 			{query}
 		/>
+		{#if checkedIds.length > 0}
+			<div class="selection-bar">
+				<span><strong>{checkedIds.length}</strong> of {visible.length} selected</span>
+				<button type="button" class="btn btn-primary btn-sm" on:click={openExport}>Export selected</button>
+				<button type="button" class="link" on:click={() => (checked = new Set())}>Clear selection</button>
+			</div>
+		{/if}
 		{#if visible.length > 0}
-			<CaseTable cases={visible} columns={activeView.columns} selectedId={params.get('case')} />
+			<CaseTable
+				cases={visible}
+				columns={activeView.columns}
+				selectedId={params.get('case')}
+				{checked}
+				{onCheck}
+				{onCheckAll}
+			/>
 		{/if}
 	</div>
 {:else}
@@ -378,6 +471,7 @@
 		editing={builder.editing}
 		initial={builder.initial}
 		{serviceOptions}
+		exactStatusOptionsFor={(groups: StatusGroup[], selected: string[]) => exactStatusOptions(groups, issues, selected)}
 		countFor={(f: CaseViewFilters) => countForFilters(issues, f)}
 		onSave={saveBuilder}
 		onDelete={builder.editing ? deleteBuilderView : null}
@@ -385,9 +479,31 @@
 	/>
 {/if}
 
+{#if exportOpen}
+	<CaseExportDialog
+		view={activeView}
+		cases={visible}
+		{checkedIds}
+		timeZone={exportTimeZone}
+		canCheck={view === 'table'}
+		initialFormat={exportInitialFormat}
+		onExport={runExport}
+		onClose={() => (exportOpen = false)}
+	/>
+{/if}
+
 <style>
 	.content-area { flex: 1; overflow-y: auto; padding: 22px 26px; }
 	.list-status:not(:empty) { padding: 12px 16px 0; }
+	.selection-bar {
+		display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;
+		padding: 8px 12px; border: 1px solid #c9d2e1; border-radius: var(--radius); background: #f3f6fc;
+		font-size: 13px; color: var(--navy);
+	}
+	.selection-bar .link {
+		border: none; background: transparent; color: var(--navy); font-size: 12px; font-weight: 600;
+		text-decoration: underline; cursor: pointer; padding: 4px 6px;
+	}
 	.sr-only {
 		position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
 		overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;

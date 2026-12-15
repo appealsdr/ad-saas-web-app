@@ -12,9 +12,14 @@ import { sql } from '$lib/server/db';
 import {
 	listRequiredFilesForStores,
 	listRequiredFilesForCases,
+	listRequiredFilesForAccountStores,
+	listRequiredFilesForAccountCases,
+	listCasesForAccount,
 	listCasesForStores,
-	listRecentAppMessagesForContexts
+	listRecentAppMessagesForContexts,
+	listRecentCaseMessagesForAccount
 } from '$lib/server/salesforce';
+import { isSalesforceId } from '$lib/server/salesforce/soql';
 import { aggregateMessageNotifications } from '$lib/server/messages/notifications';
 
 const NOTIFICATION_LIMIT = 4;
@@ -48,9 +53,13 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const sfdcStoreIds = [...storeBySfdcId.keys()];
 
 	const ctx = { userId: locals.user.id, accountId: user.account_id };
-	const casesResult = sfdcStoreIds.length
-		? await listCasesForStores(sfdcStoreIds, ctx)
-		: { ok: true as const, cases: [] };
+	// Account-wide scope: filter by Store → Account (server-side id), not by Id lists.
+	const sfdcAccountId = isSalesforceId(user.sfdc_account_id) ? user.sfdc_account_id : null;
+	const casesResult = sfdcAccountId
+		? await listCasesForAccount(sfdcAccountId, ctx)
+		: sfdcStoreIds.length
+			? await listCasesForStores(sfdcStoreIds, ctx)
+			: { ok: true as const, cases: [] };
 	const cases = casesResult.ok ? casesResult.cases : [];
 	const caseNumberById = new Map(cases.map((c) => [c.Id, c.CaseNumber]));
 	const caseStoreById = new Map(
@@ -61,17 +70,25 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const scanCaseIds = caseIds.slice(0, CASE_SCAN_LIMIT);
 	const unreadOnly = { unreadOnly: true };
 	const failed = { ok: false as const, error: 'unavailable' };
+	const noFiles = Promise.resolve({ ok: true as const, files: [] });
+	const noMessages = Promise.resolve({ ok: true as const, messages: [] });
 	const [storeFilesResult, caseFilesResult, caseMsgs, storeMsgs, accountMsgs] = await Promise.all([
-		sfdcStoreIds.length
-			? listRequiredFilesForStores(sfdcStoreIds)
-			: Promise.resolve({ ok: true as const, files: [] }),
-		caseIds.length
-			? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
-			: Promise.resolve({ ok: true as const, files: [] }),
+		sfdcAccountId
+			? listRequiredFilesForAccountStores(sfdcAccountId)
+			: sfdcStoreIds.length
+				? listRequiredFilesForStores(sfdcStoreIds)
+				: noFiles,
+		sfdcAccountId
+			? listRequiredFilesForAccountCases(sfdcAccountId)
+			: caseIds.length
+				? listRequiredFilesForCases(caseIds.slice(0, CASE_SCAN_LIMIT))
+				: noFiles,
 		// Each message context is fetched independently so one failure can't hide the others.
-		scanCaseIds.length
-			? listRecentAppMessagesForContexts('Case', scanCaseIds, MESSAGE_SCAN_LIMIT, ctx, unreadOnly).catch(() => failed)
-			: Promise.resolve({ ok: true as const, messages: [] }),
+		sfdcAccountId
+			? listRecentCaseMessagesForAccount(sfdcAccountId, MESSAGE_SCAN_LIMIT, ctx, unreadOnly).catch(() => failed)
+			: scanCaseIds.length
+				? listRecentAppMessagesForContexts('Case', scanCaseIds, MESSAGE_SCAN_LIMIT, ctx, unreadOnly).catch(() => failed)
+				: noMessages,
 		sfdcStoreIds.length
 			? listRecentAppMessagesForContexts('Store__c', sfdcStoreIds, MESSAGE_SCAN_LIMIT, ctx, unreadOnly).catch(() => failed)
 			: Promise.resolve({ ok: true as const, messages: [] }),

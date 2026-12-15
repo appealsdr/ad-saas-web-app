@@ -14,12 +14,15 @@
 		type StatusGroup
 	} from '$lib/cases/case-views';
 	import type { CaseViewMode } from '$lib/cases/case-list';
+	import type { ExactStatusOption } from '$lib/cases/case-status';
 
 	/** The view being edited; null = a new view. */
 	export let editing: CaseView | null = null;
 	/** Starting values for a new view (e.g. the current unsaved filters). */
 	export let initial: Partial<CaseViewInput> = {};
 	export let serviceOptions: string[] = [];
+	/** Exact Salesforce statuses to offer for the chosen status groups (all groups when none). */
+	export let exactStatusOptionsFor: (groups: StatusGroup[], selected: string[]) => ExactStatusOption[] = () => [];
 	export let countFor: (filters: CaseViewFilters) => number = () => 0;
 	export let onSave: (input: CaseViewInput) => Promise<string | null>;
 	export let onDelete: (() => Promise<string | null>) | null = null;
@@ -30,6 +33,7 @@
 	let scope: 'personal' | 'shared' = editing ? (editing.kind === 'shared' ? 'shared' : 'personal') : (initial.scope ?? 'personal');
 	let recordTypes: string[] = [...(start.recordTypes ?? [])];
 	let statuses: StatusGroup[] = [...(start.statuses ?? [])];
+	let sfStatuses: string[] = [...(start.sfStatuses ?? [])];
 	let columns: CaseColumnId[] = [...(start.columns ?? CASE_COLUMNS.map((c) => c.id))];
 	let layout: CaseViewMode = editing?.layout ?? initial.layout ?? 'table';
 
@@ -37,7 +41,8 @@
 	let confirmDelete = false;
 	let error: string | null = null;
 
-	$: count = countFor({ recordTypes, statuses });
+	$: count = countFor({ recordTypes, statuses, sfStatuses });
+	$: exactOptions = exactStatusOptionsFor(statuses.length ? statuses : STATUS_GROUPS.map((g) => g.id), sfStatuses);
 	$: nameMissing = name.trim() === '';
 
 	function flip<T>(list: T[], v: T): T[] {
@@ -52,7 +57,7 @@
 		}
 		saving = true;
 		error = null;
-		error = await onSave({ name, scope, recordTypes, statuses, columns, layout });
+		error = await onSave({ name, scope, recordTypes, statuses, sfStatuses, columns, layout });
 		saving = false;
 	}
 	async function remove() {
@@ -132,6 +137,18 @@
 						</label>
 					{/each}
 				</div>
+				<div class="sub-label" id="lbl-exact-status">Detailed status</div>
+				<p class="hint">The exact case status, for a narrower view than the groups above. Leave empty to include every status in the chosen groups.</p>
+				{#each exactOptions as o (o.group)}
+					<div class="pills" role="group" aria-label="Detailed status: {o.label}">
+						<span class="pill-group">{o.label}</span>
+						{#each o.statuses as st (st)}
+							<label class="pill" class:on={sfStatuses.includes(st)}>
+								<input type="checkbox" checked={sfStatuses.includes(st)} on:change={() => (sfStatuses = flip(sfStatuses, st))} />{st}
+							</label>
+						{/each}
+					</div>
+				{/each}
 			</fieldset>
 
 			<fieldset>
@@ -208,6 +225,8 @@
 	.pill { display: inline-flex; align-items: center; border: 1px solid #c9d2e1; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; background: white; color: var(--navy); }
 	.pill.on { background: var(--navy); border-color: var(--navy); color: white; }
 	.pill.locked { opacity: .7; cursor: default; }
+	.pill-group { flex-basis: 100%; font-size: 11px; font-weight: 700; color: var(--grey-text); }
+	.pills:has(.pill-group) { margin-bottom: 10px; }
 	.card-opt input, .pill input { position: absolute; opacity: 0; pointer-events: none; }
 	.card-opt:focus-within, .pill:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
 	footer { border-top: 1px solid var(--grey-line); padding: 16px 24px; background: #fafbfd; }

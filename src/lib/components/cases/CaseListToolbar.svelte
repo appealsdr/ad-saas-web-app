@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Cases header bar, shared by both layouts: view tabs (standard + saved), search, Service filter,
-	 * status chips, layout switch and counts.
+	 * Cases header bar, shared by both layouts: view tabs (standard + saved), search, Service and
+	 * Detailed status (exact Salesforce status) filters, status chips, layout switch and counts.
 	 */
 	import type { CaseViewMode } from '$lib/cases/case-list';
 	import {
@@ -12,15 +12,19 @@
 		type CaseViewFilters,
 		type StatusGroup
 	} from '$lib/cases/case-views';
+	import { emptyGroupCounts, type ExactStatusOption } from '$lib/cases/case-status';
+	import CaseExactStatusFilter from './CaseExactStatusFilter.svelte';
 	import CaseServiceFilter from './CaseServiceFilter.svelte';
 
 	export let views: CaseView[] = [];
 	export let activeView: CaseView;
 	/** Cases per view id (no search applied). */
 	export let viewCounts: Record<string, number> = {};
-	export let filters: CaseViewFilters = { recordTypes: [], statuses: [] };
+	export let filters: CaseViewFilters = { recordTypes: [], statuses: [], sfStatuses: [] };
 	export let serviceOptions: string[] = [];
-	export let statusCounts: Record<StatusGroup, number> = { open: 0, in_progress: 0, waiting: 0, resolved: 0 };
+	/** Exact Salesforce statuses on offer, under their badge. */
+	export let exactStatusOptions: ExactStatusOption[] = [];
+	export let statusCounts: Record<StatusGroup, number> = emptyGroupCounts();
 
 	export let query = '';
 	export let view: CaseViewMode = 'table';
@@ -36,6 +40,9 @@
 	export let onToggleStatus: (group: StatusGroup) => void = () => {};
 	export let onClearStatus: () => void = () => {};
 	export let onServices: (types: string[]) => void = () => {};
+	export let onExactStatuses: (statuses: string[]) => void = () => {};
+	/** Opens the Export dialog; null hides the button. */
+	export let onExport: (() => void) | null = null;
 
 	const LAYOUTS: { id: CaseViewMode; label: string }[] = [
 		{ id: 'table', label: 'Table' },
@@ -89,11 +96,18 @@
 		/>
 	</div>
 	<CaseServiceFilter options={serviceOptions} selected={filters.recordTypes} onChange={onServices} />
+	<CaseExactStatusFilter options={exactStatusOptions} selected={filters.sfStatuses} onChange={onExactStatuses} />
 	<div class="right">
 		{#if activeView.editable}
 			<button type="button" class="btn btn-outline btn-sm" on:click={onEditView}>Edit view</button>
 		{:else if activeView.kind === 'system'}
 			<span class="locked">Standard view</span>
+		{/if}
+		{#if onExport}
+			<button type="button" class="btn btn-outline btn-sm export" disabled={shownCount === 0} on:click={onExport}>
+				<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+				Export
+			</button>
 		{/if}
 		<div class="segmented" role="group" aria-label="Layout">
 			{#each LAYOUTS as l (l.id)}
@@ -145,6 +159,7 @@
 	.search-wrap { flex: 1; min-width: 220px; max-width: 340px; }
 	.right { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 	.locked { font-size: 12px; color: var(--grey-text); }
+	.export { display: inline-flex; align-items: center; gap: 6px; }
 	.count { font-size: 13px; color: var(--grey-text); }
 
 	.segmented { display: flex; gap: 4px; background: #fafafa; border-radius: 8px; padding: 3px; }
@@ -167,9 +182,11 @@
 	.chip .c { font-weight: 500; color: var(--grey-text); }
 	.chip.on .c { color: #dce3f0; }
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: #8a97b3; }
+	/* Same colours as the status badges (STATUS_GROUPS in $lib/cases/case-status). */
 	.dot-in_progress { background: var(--orange); }
-	.dot-waiting { background: var(--red); }
-	.dot-resolved { background: var(--green); }
+	.dot-waiting_client { background: var(--red); }
+	.dot-waiting_amazon { background: var(--blue); }
+	.dot-closed { background: var(--green); }
 	.link { border: none; background: transparent; color: var(--navy); font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 6px 8px; }
 
 	.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }

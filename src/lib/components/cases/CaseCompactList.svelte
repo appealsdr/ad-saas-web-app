@@ -5,9 +5,10 @@
 	 * selects; Up/Down move between cases). Cases without a local store are shown but
 	 * can't be selected.
 	 */
-	import Badge from '$lib/components/ui/Badge.svelte';
+	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
-	import { isResolved, statusVariant, type IssueRow } from '$lib/cases/case-list';
+	import type { IssueRow } from '$lib/cases/case-list';
+	import { isClosedCase } from '$lib/cases/case-status';
 
 	export let cases: IssueRow[] = [];
 	export let selectedId: string | null = null;
@@ -41,18 +42,18 @@
 					<span class="num">{c.CaseNumber}</span>
 					<span class="service">{c.recordTypeName ?? '—'}</span>
 					<span class="subject" title={c.Subject ?? undefined}>{c.Subject ?? '—'}</span>
-					<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
+					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store">{c.storeName ?? '—'}</span>
-					<span class="status"><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></span>
+					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
 				</a>
 			{:else}
 				<div class="row disabled">
 					<span class="num">{c.CaseNumber}</span>
 					<span class="service">{c.recordTypeName ?? '—'}</span>
 					<span class="subject" title={c.Subject ?? undefined}>{c.Subject ?? '—'}</span>
-					<CaseStepsCell steps={c.steps} closed={isResolved(c.Status)} />
+					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store orphan">Unlinked store</span>
-					<span class="status"><Badge variant={statusVariant(c.Status)}>{c.Status}</Badge></span>
+					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
 				</div>
 			{/if}
 		</li>

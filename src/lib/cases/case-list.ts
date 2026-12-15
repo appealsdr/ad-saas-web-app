@@ -1,11 +1,13 @@
 /**
  * Case list rules shared by the account-wide Cases page (table + split view) and
- * the store page: status taxonomy, search, URL state, view preference and
- * selection reconciliation. Pure functions only — safe on server and client.
+ * the store page: status filter, search, URL state, view preference and
+ * selection reconciliation. Which status group a case is in is decided in
+ * ./case-status. Pure functions only — safe on server and client.
  */
 import type { CaseSummaryWithStore } from '$lib/server/salesforce/cases';
 import type { CaseSteps } from '$lib/server/salesforce/case-steps';
 import type { CaseViewDraft } from './case-views';
+import { STATUS_GROUPS, caseStatusGroup, isStatusGroup, type CaseStatusFields, type StatusGroup } from './case-status';
 
 export interface IssueRow extends CaseSummaryWithStore {
 	localStoreId: string | null;
@@ -14,7 +16,8 @@ export interface IssueRow extends CaseSummaryWithStore {
 	steps?: CaseSteps;
 }
 
-export type IssueFilter = 'all' | 'open' | 'in_progress' | 'waiting' | 'resolved';
+/** A status group, or every case. */
+export type IssueFilter = 'all' | StatusGroup;
 export type CaseViewMode = 'table' | 'split';
 
 /** The saved view shown when the URL names none (the built-in "Open" view). */
@@ -22,46 +25,27 @@ export const DEFAULT_VIEW_ID = 'open';
 
 export const ISSUE_FILTERS: readonly { id: IssueFilter; label: string }[] = [
 	{ id: 'all', label: 'All' },
-	{ id: 'open', label: 'Open' },
-	{ id: 'in_progress', label: 'In progress' },
-	{ id: 'waiting', label: 'Waiting' },
-	{ id: 'resolved', label: 'Resolved' }
+	...STATUS_GROUPS.map(({ id, label }) => ({ id, label }))
 ];
 
 export function filterLabel(filter: IssueFilter): string {
 	return ISSUE_FILTERS.find((f) => f.id === filter)?.label ?? 'All';
 }
 
-// ─── Status taxonomy ────────────────────────────────────────────────────
+// ─── Status ─────────────────────────────────────────────────────────────
 
-export function isWaitingOnClient(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('waiting') || s.includes('pending') || s.includes('awaiting');
+export function matchesIssueFilter(c: CaseStatusFields, filter: IssueFilter): boolean {
+	return filter === 'all' || caseStatusGroup(c) === filter;
 }
 
-export function isResolved(status: string): boolean {
-	const s = status.toLowerCase();
-	return s.includes('closed') || s.includes('resolved');
-}
+type SearchableCase = CaseStatusFields & Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'>;
 
-export function matchesIssueFilter(status: string, filter: IssueFilter): boolean {
-	if (filter === 'all') return true;
-	const s = status.toLowerCase();
-	if (filter === 'open') return s.includes('open') || s === 'new';
-	if (filter === 'in_progress') return s.includes('progress') || s.includes('working');
-	if (filter === 'waiting') return isWaitingOnClient(status);
-	if (filter === 'resolved') return isResolved(status);
-	return false;
-}
-
-type SearchableCase = Pick<IssueRow, 'Status' | 'CaseNumber' | 'Subject' | 'storeName'>;
-
-/** Status badge + case-insensitive search over case number, subject and store name. */
+/** Status group + case-insensitive search over case number, subject and store name. */
 export function filterIssues<T extends SearchableCase>(issues: T[], filter: IssueFilter, query: string): T[] {
 	const q = query.toLowerCase();
 	const searching = query.trim() !== '';
 	return issues.filter((c) => {
-		if (!matchesIssueFilter(c.Status, filter)) return false;
+		if (!matchesIssueFilter(c, filter)) return false;
 		if (!searching) return true;
 		return (
 			c.CaseNumber.toLowerCase().includes(q) ||
@@ -72,14 +56,6 @@ export function filterIssues<T extends SearchableCase>(issues: T[], filter: Issu
 }
 
 // ─── Presentation ───────────────────────────────────────────────────────
-
-export function statusVariant(status: string): 'green' | 'orange' | 'grey' | 'red' {
-	if (isResolved(status)) return 'green';
-	if (isWaitingOnClient(status)) return 'red';
-	const s = status.toLowerCase();
-	if (s.includes('progress') || s.includes('working')) return 'orange';
-	return 'grey'; // Open / New
-}
 
 export function fmtDateShort(iso: string | null | undefined): string {
 	if (!iso) return '—';
@@ -113,6 +89,7 @@ export function caseListHref({ view, viewId, draft, query, caseId }: CaseListSta
 	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
 	if (draft?.statuses) params.set('status', draft.statuses.join(','));
 	if (draft?.recordTypes) params.set('types', draft.recordTypes.join('|'));
+	if (draft?.sfStatuses) params.set('sfstatus', draft.sfStatuses.join('|'));
 	if (query !== '') params.set('q', query);
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
@@ -128,7 +105,7 @@ export function parseViewMode(value: string | null | undefined): CaseViewMode | 
 }
 
 export function parseIssueFilter(value: string | null | undefined): IssueFilter {
-	return ISSUE_FILTERS.find((f) => f.id === value)?.id ?? 'all';
+	return value && isStatusGroup(value) ? value : 'all';
 }
 
 /**

@@ -2,17 +2,19 @@
 	import { useAdminTime } from '$lib/admin/tz';
 	import { page } from '$app/stores';
 	import RowMenu from '$lib/components/admin/RowMenu.svelte';
+	import { caseChip } from '$lib/admin/case-chip';
+	import { statusGroupOf } from '$lib/cases/case-status';
 	import type { PageData } from './$types';
 	const { fmt: fmtT, fmtDate: fmtD0 } = useAdminTime();
 	export let data: PageData;
 
 	type C = PageData['cases'][number];
-	const FILTERS = [['all', 'All'], ['open', 'Open'], ['waiting', 'Waiting'], ['closed', 'Closed']] as const;
+	// "Open" = every case that isn't closed; the rest are single status groups.
+	const FILTERS = [['all', 'All'], ['open', 'Open'], ['waiting_client', 'Waiting on Client'], ['waiting_amazon', 'Waiting on Amazon'], ['closed', 'Closed']] as const;
 	let filter: (typeof FILTERS)[number][0] = 'all';
 	let search = '';
-	const isOpen = (s: string) => !/closed|resolved/i.test(s);
-	const isWaiting = (s: string) => /waiting|pending|awaiting/i.test(s);
-	const matches = (c: C, f: string) => f === 'all' || (f === 'open' ? isOpen(c.status) : f === 'waiting' ? isWaiting(c.status) : !isOpen(c.status));
+	const groupOf = (c: C) => statusGroupOf(c.status, c.isClosed);
+	const matches = (c: C, f: string) => f === 'all' || (f === 'open' ? groupOf(c) !== 'closed' : groupOf(c) === f);
 	$: count = (f: string) => data.cases.filter((c) => matches(c, f)).length;
 	$: list = data.cases.filter((c) => {
 		const q = search.trim().toLowerCase();
@@ -20,7 +22,6 @@
 	});
 	$: base = `/admin/accounts/${$page.params.accountId}`;
 	$: fmtD = (iso: string) => $fmtD0(iso);
-	const chip = (s: string): [string, string] => (!isOpen(s) ? ['#DCFCE7', '#15803d'] : isWaiting(s) ? ['#FEE2E2', '#b91c1c'] : /progress|working/i.test(s) ? ['#DBEAFE', '#1d4ed8'] : ['#FFEDD5', '#c2410c']);
 	const menu = (c: C) => [
 		{ label: 'View', icon: '👁', href: `${base}/cases/${c.id}` },
 		{ label: 'View in Salesforce', icon: '↗', href: c.sfUrl ?? undefined, disabled: !c.sfUrl, title: c.sfUrl ? undefined : 'Salesforce link unavailable' }
@@ -48,13 +49,13 @@
 			<thead><tr><th scope="col">Case</th><th scope="col">Service</th><th scope="col">Store</th><th scope="col">Order ID</th><th scope="col">ASIN</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Opened</th><th scope="col">Updated</th><th scope="col">Record</th></tr></thead>
 			<tbody>
 				{#each list as c (c.id)}
-					{@const ch = chip(c.status)}
+					{@const ch = caseChip({ Status: c.status, isClosed: c.isClosed })}
 					<tr>
 						<td><a class="adm-mono" href="{base}/cases/{c.id}" title="Open case">{c.number}</a><br /><span class="adm-mono adm-muted">{c.id}</span></td>
 						<td>{c.service}{#if c.subject && c.subject !== c.service}<div class="adm-muted">{c.subject}</div>{/if}</td>
 						<td>{#if c.storeId}<a href="{base}/records/store/{c.storeId}">{c.storeName}</a>{:else}{c.storeName}{/if}</td>
 						<td class="adm-mono">{c.orderId ?? '—'}</td><td class="adm-mono">{c.asin ?? '—'}</td>
-						<td><span class="chip" style="background:{ch[0]};color:{ch[1]}">{c.status}</span></td>
+						<td><span class="chip" style="background:{ch.bg};color:{ch.fg}" title={ch.title}>{c.status}</span></td>
 						<td>{c.priority ?? '—'}</td><td>{fmtD(c.opened)}</td><td>{fmtD(c.modified)}</td>
 						<td><RowMenu items={menu(c)} /></td>
 					</tr>

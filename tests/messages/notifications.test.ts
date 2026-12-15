@@ -7,9 +7,13 @@ const { sqlQueue, sqlMock, sf } = vi.hoisted(() => {
 		sqlMock: vi.fn(async () => sqlQueue.shift() ?? []),
 		sf: {
 			listCasesForStores: vi.fn(),
+			listCasesForAccount: vi.fn(),
 			listRequiredFilesForStores: vi.fn(),
 			listRequiredFilesForCases: vi.fn(),
-			listRecentAppMessagesForContexts: vi.fn()
+			listRequiredFilesForAccountStores: vi.fn(),
+			listRequiredFilesForAccountCases: vi.fn(),
+			listRecentAppMessagesForContexts: vi.fn(),
+			listRecentCaseMessagesForAccount: vi.fn()
 		}
 	};
 });
@@ -37,6 +41,8 @@ const m = (over: Partial<AppMessageWithContext>): AppMessageWithContext => ({
 	createdAt: '2026-11-20T10:00:00Z',
 	replyToMessageId: null,
 	messageRead: null,
+	urgent: false,
+	clientNotifiedAt: null,
 	contextType: 'Case',
 	contextId: SF_CASE,
 	caseNumber: '00001042',
@@ -113,10 +119,15 @@ describe('GET /api/notifications', () => {
 		Object.values(sf).forEach((f) => f.mockReset());
 		sf.listRequiredFilesForStores.mockResolvedValue({ ok: true, files: [] });
 		sf.listRequiredFilesForCases.mockResolvedValue({ ok: true, files: [] });
-		sf.listCasesForStores.mockResolvedValue({
+		sf.listRequiredFilesForAccountStores.mockResolvedValue({ ok: true, files: [] });
+		sf.listRequiredFilesForAccountCases.mockResolvedValue({ ok: true, files: [] });
+		const cases = {
 			ok: true,
 			cases: [{ Id: SF_CASE, CaseNumber: '00001042', sfdcStoreId: SF_STORE }]
-		});
+		};
+		sf.listCasesForStores.mockResolvedValue(cases);
+		sf.listCasesForAccount.mockResolvedValue(cases);
+		sf.listRecentCaseMessagesForAccount.mockResolvedValue({ ok: true, messages: [] });
 	});
 	const queueUser = () =>
 		sqlQueue.push(
@@ -132,25 +143,50 @@ describe('GET /api/notifications', () => {
 		queueUser();
 		sf.listRecentAppMessagesForContexts.mockResolvedValue({ ok: true, messages: [] });
 		await run();
+		// Case messages are fetched by the tenant's Salesforce account (no Id list)…
+		expect(sf.listRecentCaseMessagesForAccount.mock.calls.map((c) => [c[0], c[3]])).toEqual([
+			[SF_ACCOUNT, { unreadOnly: true }]
+		]);
+		// …store and account messages by the tenant's own store / account ids.
 		const calls = sf.listRecentAppMessagesForContexts.mock.calls.map((c) => [c[0], c[1], c[4]]);
 		expect(calls).toEqual([
-			['Case', [SF_CASE], { unreadOnly: true }],
 			['Store__c', [SF_STORE], { unreadOnly: true }],
 			['Account', [SF_ACCOUNT], { unreadOnly: true }]
+		]);
+		// No case-Id list is built for the account-wide rollups.
+		expect(sf.listRequiredFilesForCases).not.toHaveBeenCalled();
+		expect(sf.listCasesForStores).not.toHaveBeenCalled();
+	});
+
+	it('falls back to the store/case Id lists when the account has no Salesforce account id', async () => {
+		sqlQueue.push(
+			[{ account_id: 'acct-1', sfdc_contact_id: ME, sfdc_account_id: null }],
+			[{ id: 'local-store', name: 'Main Store', sfdc_store_id: SF_STORE }]
+		);
+		sf.listRecentAppMessagesForContexts.mockResolvedValue({ ok: true, messages: [] });
+		await run();
+		expect(sf.listCasesForAccount).not.toHaveBeenCalled();
+		expect(sf.listRecentCaseMessagesForAccount).not.toHaveBeenCalled();
+		const calls = sf.listRecentAppMessagesForContexts.mock.calls.map((c) => [c[0], c[1]]);
+		expect(calls).toEqual([
+			['Case', [SF_CASE]],
+			['Store__c', [SF_STORE]]
 		]);
 	});
 
 	it('merges all contexts newest-first, caps items at 4 and reports the full total', async () => {
 		queueUser();
 		const at = (h: number) => `2026-11-20T${String(h).padStart(2, '0')}:00:00Z`;
+		sf.listRecentCaseMessagesForAccount.mockResolvedValue({
+			ok: true,
+			messages: [m({ Id: 'c1', createdAt: at(1) }), m({ Id: 'c2', createdAt: at(5) })]
+		});
 		sf.listRecentAppMessagesForContexts.mockImplementation(async (type: string) => ({
 			ok: true,
 			messages:
-				type === 'Case'
-					? [m({ Id: 'c1', createdAt: at(1) }), m({ Id: 'c2', createdAt: at(5) })]
-					: type === 'Store__c'
-						? [m({ Id: 's1', contextType: 'Store__c', contextId: SF_STORE, createdAt: at(4) }), m({ Id: 's2', contextType: 'Store__c', contextId: SF_STORE, createdAt: at(2) })]
-						: [m({ Id: 'a1', contextType: 'Account', contextId: SF_ACCOUNT, createdAt: at(6) }), m({ Id: 'own', contextType: 'Account', contextId: SF_ACCOUNT, senderContactId: ME, createdAt: at(9) })]
+				type === 'Store__c'
+					? [m({ Id: 's1', contextType: 'Store__c', contextId: SF_STORE, createdAt: at(4) }), m({ Id: 's2', contextType: 'Store__c', contextId: SF_STORE, createdAt: at(2) })]
+					: [m({ Id: 'a1', contextType: 'Account', contextId: SF_ACCOUNT, createdAt: at(6) }), m({ Id: 'own', contextType: 'Account', contextId: SF_ACCOUNT, senderContactId: ME, createdAt: at(9) })]
 		}));
 		const res = await run();
 		expect(res.items.map((i: { id: string }) => i.id)).toEqual(['a1', 'c2', 's1', 's2']);
@@ -160,9 +196,9 @@ describe('GET /api/notifications', () => {
 
 	it('still returns notifications from the other contexts when one fails', async () => {
 		queueUser();
+		sf.listRecentCaseMessagesForAccount.mockResolvedValue({ ok: false, error: 'down' });
 		sf.listRecentAppMessagesForContexts.mockImplementation(async (type: string) => {
 			if (type === 'Store__c') throw new Error('boom');
-			if (type === 'Case') return { ok: false, error: 'down' };
 			return { ok: true, messages: [m({ Id: 'a1', contextType: 'Account', contextId: SF_ACCOUNT })] };
 		});
 		const res = await run();

@@ -30,11 +30,12 @@ import {
 	listAppMessages,
 	createAppMessage,
 	markAppMessageRead,
-	listRecentAppMessagesForContexts
+	listRecentAppMessagesForContexts,
+	listRecentCaseMessagesForAccount
 } from './app-messages';
 import type { AppMessage, AppMessageWithContext } from '$lib/types/app-message';
 import type { CaseTimelineEvent, CaseTimelineEventType } from '$lib/types/case-timeline';
-import { isSalesforceId, soqlList, soqlString } from './soql';
+import { inAccountStores, isSalesforceId, soqlList, soqlString } from './soql';
 export type { CaseTimelineEvent, CaseTimelineEventType } from '$lib/types/case-timeline';
 
 const CASE_STORE_FIELD = 'Store__c'; // Case → Store__c lookup
@@ -55,9 +56,16 @@ export interface CaseSummary {
 	CaseNumber: string;
 	Subject: string | null;
 	Status: string;
+	/**
+	 * Case.IsClosed. How a status shows is decided by $lib/cases/case-status; this
+	 * only matters for a status that table doesn't list (e.g. "Archived").
+	 */
+	isClosed?: boolean;
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
+	/** Case.ClosedDate; null while open, and on some closed cases (older imported ones). Set by listCasesForStores. */
+	ClosedDate?: string | null;
 	recordTypeName: string | null;
 	/** Order_ID__c */
 	orderId: string | null;
@@ -81,9 +89,11 @@ interface CaseRow {
 	CaseNumber: string;
 	Subject: string | null;
 	Status: string;
+	IsClosed?: boolean;
 	Priority: string | null;
 	CreatedDate: string;
 	LastModifiedDate: string;
+	ClosedDate?: string | null;
 	RecordType: { Name: string } | null;
 	Order_ID__c: string | null;
 	ASIN__c: string | null;
@@ -124,13 +134,40 @@ export async function listCasesForStores(
 		// SOQL IN clauses cap somewhere around 500 literals; keep headroom.
 		return { ok: false, error: 'Too many stores for a single query (max 200).' };
 	}
-	const literals = soqlList(storeIds);
+	return queryCasesWithStore(
+		`${CASE_STORE_FIELD} IN (${soqlList(storeIds)})`,
+		context,
+		'list_for_stores',
+		{ sfdcStoreCount: sfdcStoreIds.length }
+	);
+}
+
+/**
+ * Every Case of ONE account (across all its stores) in one SOQL, filtered by
+ * Store__c → Account__c. Unlike listCasesForStores there is no Id list in the URL, so it
+ * has no store-count limit. `sfdcAccountId` must come from the server
+ * (accounts.sfdc_account_id), never from request input.
+ */
+export async function listCasesForAccount(
+	sfdcAccountId: string,
+	context: { userId?: string; accountId?: string } = {}
+): Promise<{ ok: true; cases: CaseSummaryWithStore[] } | { ok: false; error: string }> {
+	if (!isSalesforceId(sfdcAccountId)) return { ok: true, cases: [] };
+	return queryCasesWithStore(inAccountStores(CASE_STORE_FIELD, sfdcAccountId), context, 'list_for_account', {});
+}
+
+async function queryCasesWithStore(
+	where: string,
+	context: { userId?: string; accountId?: string },
+	operation: string,
+	logContext: Record<string, unknown>
+): Promise<{ ok: true; cases: CaseSummaryWithStore[] } | { ok: false; error: string }> {
 	const soql = `
-		SELECT Id, CaseNumber, Subject, Status, Priority,
-		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c,
+		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
+		       CreatedDate, LastModifiedDate, ClosedDate, RecordType.Name, Order_ID__c, ASIN__c,
 		       ${CASE_STORE_FIELD}
 		FROM Case
-		WHERE ${CASE_STORE_FIELD} IN (${literals})
+		WHERE ${where}
 		ORDER BY CreatedDate DESC
 		LIMIT 1000
 	`.trim();
@@ -145,9 +182,11 @@ export async function listCasesForStores(
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
 				Status: r.Status,
+				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
+				ClosedDate: r.ClosedDate ?? null,
 				recordTypeName: r.RecordType?.Name ?? null,
 				orderId: r.Order_ID__c ?? null,
 				asin: r.ASIN__c ?? null,
@@ -159,12 +198,12 @@ export async function listCasesForStores(
 		const errorMessage = e instanceof Error ? e.message : String(e);
 		await logError({
 			source: 'salesforce.cases',
-			operation: 'list_for_stores',
+			operation,
 			userId: context.userId,
 			accountId: context.accountId,
 			errorMessage,
 			stack: e instanceof Error ? e.stack : undefined,
-			context: { sfdcStoreCount: sfdcStoreIds.length }
+			context: logContext
 		});
 		return { ok: false, error: errorMessage };
 	}
@@ -176,7 +215,7 @@ export async function listCasesForStore(
 ): Promise<{ ok: true; cases: CaseSummary[] } | { ok: false; error: string }> {
 	if (!isSalesforceId(sfdcStoreId)) return { ok: true, cases: [] };
 	const soql = `
-		SELECT Id, CaseNumber, Subject, Status, Priority,
+		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
 		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} = ${soqlString(sfdcStoreId)}
@@ -191,6 +230,7 @@ export async function listCasesForStore(
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
 				Status: r.Status,
+				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
 				CreatedDate: r.CreatedDate,
 				LastModifiedDate: r.LastModifiedDate,
@@ -222,7 +262,7 @@ export async function fetchCase(
 	context: { userId?: string; accountId?: string } = {}
 ): Promise<{ ok: true; record: CaseDetail } | { ok: false; error: string; notFound?: boolean }> {
 	const fields = [
-		'Id', 'CaseNumber', 'Subject', 'Status', 'Priority',
+		'Id', 'CaseNumber', 'Subject', 'Status', 'IsClosed', 'Priority',
 		'CreatedDate', 'LastModifiedDate', 'Description', 'Origin',
 		'Type', 'AccountId', 'ContactId', 'OwnerId', 'Estimated_Revenue_at_Risk__c', 'Order_ID__c', 'ASIN__c'
 	];
@@ -245,6 +285,7 @@ export async function fetchCase(
 				CaseNumber: row.CaseNumber,
 				Subject: row.Subject,
 				Status: row.Status,
+				isClosed: row.IsClosed === true,
 				Priority: row.Priority,
 				CreatedDate: row.CreatedDate,
 				LastModifiedDate: row.LastModifiedDate,
@@ -407,6 +448,28 @@ export async function listRecentMessagesForCases(
 	options: { unreadOnly?: boolean } = {}
 ): Promise<{ ok: true; messages: RecentCaseMessage[] } | { ok: false; error: string }> {
 	const res = await listRecentAppMessagesForContexts('Case', caseIds, limit, context, options);
+	if (!res.ok) return { ok: false, error: res.error };
+	return {
+		ok: true,
+		messages: res.messages.map((m: AppMessageWithContext) => ({
+			...m,
+			caseId: m.contextId,
+			caseNumber: m.caseNumber ?? ''
+		}))
+	};
+}
+
+/**
+ * Recent Case messages across every case in ONE account (newest first), with no Id list
+ * in the query — for the dashboard feed and the topbar. `sfdcAccountId` is server-side only.
+ */
+export async function listRecentMessagesForAccount(
+	sfdcAccountId: string,
+	limit: number,
+	context: SfRequestContext = {},
+	options: { unreadOnly?: boolean } = {}
+): Promise<{ ok: true; messages: RecentCaseMessage[] } | { ok: false; error: string }> {
+	const res = await listRecentCaseMessagesForAccount(sfdcAccountId, limit, context, options);
 	if (!res.ok) return { ok: false, error: res.error };
 	return {
 		ok: true,
