@@ -51,7 +51,8 @@ export async function listSalesforceStores(accountId: string, sfdcAccountId: str
 	const sellers = all.map((s) => s.Seller_ID__c).filter((x): x is string => !!x);
 	const takenRows = sellers.length ? await sql<{ seller_id: string }[]>`SELECT seller_id FROM stores WHERE account_id = ${accountId} AND seller_id = ANY(${sellers})` : [];
 	const taken = new Set(takenRows.map((r) => r.seller_id));
-	const unlinked = all.filter((s) => !linked.has(s.Id.slice(0, 15)));
+	// Store__c records retired by a store merge are renamed "[Merged → …]"; never offer them for import again.
+	const unlinked = all.filter((s) => !linked.has(s.Id.slice(0, 15)) && !s.Name.startsWith('[Merged'));
 	return {
 		linked: true,
 		stores: unlinked.map((s) => ({ ...s, sellerIdTaken: !!s.Seller_ID__c && taken.has(s.Seller_ID__c) })),

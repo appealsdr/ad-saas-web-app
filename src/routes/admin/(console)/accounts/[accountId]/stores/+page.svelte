@@ -39,6 +39,7 @@
 			{ label: 'Create in Salesforce', icon: '＋', disabled: !data.canSync || s.sfState !== 'not_in_sf', title: s.sfState === 'synced' ? 'Already in Salesforce — use Sync to update it' : s.sfState === 'unknown' ? 'Salesforce could not be reached' : undefined, run: () => (modal = { kind: 'create', store: s }) },
 			{ label: 'Sync to Salesforce', icon: '🔄', disabled: !data.canSync || s.sfState !== 'synced', title: s.sfState === 'synced' ? undefined : 'Not in Salesforce yet — create it first', run: () => (modal = { kind: 'sync', store: s }) },
 			{ label: 'View in Salesforce', icon: '↗', href: s.sfUrl ?? undefined, disabled: !s.sfUrl, title: s.sfUrl ? undefined : 'No linked Salesforce record' },
+			{ label: 'Merge into another store…', icon: '⇄', href: data.canEdit && data.stores.length > 1 ? `${base}/stores/merge?from=${s.id}` : undefined, disabled: !data.canEdit || data.stores.length < 2, title: data.canEdit ? (data.stores.length < 2 ? 'The account has only one store' : 'Fold this duplicate store into another store of the account') : 'Your role is read-only' },
 			{ label: 'Delete', icon: '🗑', danger: true, disabled: !data.canDelete, title: data.canDelete ? undefined : 'Your role cannot delete', run: () => (modal = { kind: 'delete', store: s }) }
 		];
 	}
@@ -84,6 +85,7 @@
 		{/if}
 	</div>
 {:else}
+{#if data.canEdit && data.stores.length > 1}<p style="text-align:right;margin:0 0 8px"><a class="adm-btn outline sm" href="{base}/stores/merge">Merge two stores</a></p>{/if}
 <div class="adm-alert info"><span aria-hidden="true">ℹ</span> Connection state below is what the app last <strong>persisted</strong> (status, timestamps, last error). It is not a live health check; a stored token or ID does not prove the connection works.</div>
 
 <div class="adm-card">
