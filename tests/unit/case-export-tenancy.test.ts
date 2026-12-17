@@ -44,6 +44,11 @@ vi.mock('$lib/server/salesforce', () => ({
 	listCasesForStores: sf.listCases,
 	listCasesForAccount: sf.listAccount
 }));
+vi.mock('$lib/server/assistants/access', () => ({
+	isAssistantUser: async () => false,
+	caseIdsAssignedToUser: async () => new Set<string>(),
+	getCaseAssignees: async () => new Map()
+}));
 vi.mock('$lib/server/error_log', () => ({ logError: async () => {}, describeError: () => ({ errorMessage: 'x', stack: '' }) }));
 
 import { POST } from '../../src/routes/api/cases/export/+server';

@@ -25,6 +25,7 @@ import { isClosedCase } from '$lib/cases/case-status';
 import type { CaseView } from '$lib/cases/case-views';
 import { listCaseViews } from '$lib/server/cases/case-views';
 import { listAccountCases } from '$lib/server/cases/account-cases';
+import { getContactForUser, isAssistantUser } from '$lib/server/assistants/access';
 
 /** Saved views never block the list: on failure the user just sees the standard views. */
 async function loadViews(userId: string, accountId: string): Promise<CaseView[]> {
@@ -48,9 +49,11 @@ async function loadIssues(userId: string) {
 		SELECT account_id FROM users WHERE id = ${userId} LIMIT 1
 	`;
 	if (!user?.account_id) {
-		return { issues: [] as IssueRow[], storesError: null, storesTotal: 0, views: [] as CaseView[] };
+		return { issues: [] as IssueRow[], storesError: null, storesTotal: 0, views: [] as CaseView[], myContactId: null as string | null, isAssistant: false };
 	}
 	const viewsPromise = loadViews(userId, user.account_id);
+	const [me, isAssistant] = await Promise.all([getContactForUser(userId), isAssistantUser(userId)]);
+	const myContactId = me?.contactId ?? null;
 
 	const result = await listAccountCases(user.account_id, userId);
 	if (!result.ok) {
@@ -58,7 +61,9 @@ async function loadIssues(userId: string) {
 			issues: [] as IssueRow[],
 			storesError: result.error,
 			storesTotal: result.storesTotal,
-			views: await viewsPromise
+			views: await viewsPromise,
+			myContactId,
+			isAssistant
 		};
 	}
 
@@ -67,7 +72,7 @@ async function loadIssues(userId: string) {
 	);
 	const issues: IssueRow[] = result.issues.map((c) => ({ ...c, steps: stepsByCase.get(c.Id) }));
 
-	return { issues, storesError: null, storesTotal: result.storesTotal, views: await viewsPromise };
+	return { issues, storesError: null, storesTotal: result.storesTotal, views: await viewsPromise, myContactId, isAssistant };
 }
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {
@@ -89,7 +94,9 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 			issues: [] as IssueRow[],
 			storesError: 'Something went wrong. Please try again.' as string | null,
 			storesTotal: 0,
-			views: [] as CaseView[]
+			views: [] as CaseView[],
+			myContactId: null as string | null,
+			isAssistant: false
 		};
 	}
 };

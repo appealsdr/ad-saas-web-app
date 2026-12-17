@@ -20,6 +20,7 @@ import {
 	listRecentCaseMessagesForAccount
 } from '$lib/server/salesforce';
 import { isSalesforceId } from '$lib/server/salesforce/soql';
+import { getCaseAssignees, getContactForUser, isAssistantUser, caseIdsAssignedToUser } from '$lib/server/assistants/access';
 import { aggregateMessageNotifications } from '$lib/server/messages/notifications';
 
 const NOTIFICATION_LIMIT = 4;
@@ -44,9 +45,17 @@ export const GET: RequestHandler = async ({ locals }) => {
 	`;
 	if (!user?.account_id) return json({ items: [], total: 0 });
 
-	const stores = await sql<StoreRow[]>`
-		SELECT id, name, sfdc_store_id FROM stores WHERE account_id = ${user.account_id}
-	`;
+	const assistant = await isAssistantUser(locals.user.id);
+	const stores = assistant
+		? await sql<StoreRow[]>`
+			SELECT s.id, s.name, s.sfdc_store_id FROM stores s
+			JOIN store_assistants sa ON sa.store_id = s.id
+			JOIN account_contacts ac ON ac.id = sa.contact_id AND ac.user_id = ${locals.user.id}
+			WHERE s.account_id = ${user.account_id}
+		`
+		: await sql<StoreRow[]>`
+			SELECT id, name, sfdc_store_id FROM stores WHERE account_id = ${user.account_id}
+		`;
 	const storeBySfdcId = new Map(
 		stores.filter((s) => s.sfdc_store_id).map((s) => [s.sfdc_store_id as string, s])
 	);
@@ -54,13 +63,36 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 	const ctx = { userId: locals.user.id, accountId: user.account_id };
 	// Account-wide scope: filter by Store → Account (server-side id), not by Id lists.
-	const sfdcAccountId = isSalesforceId(user.sfdc_account_id) ? user.sfdc_account_id : null;
+	// An assistant is scoped to their stores, not the whole Salesforce account.
+	const sfdcAccountId = !assistant && isSalesforceId(user.sfdc_account_id) ? user.sfdc_account_id : null;
 	const casesResult = sfdcAccountId
 		? await listCasesForAccount(sfdcAccountId, ctx)
 		: sfdcStoreIds.length
 			? await listCasesForStores(sfdcStoreIds, ctx)
 			: { ok: true as const, cases: [] };
-	const cases = casesResult.ok ? casesResult.cases : [];
+	let cases = casesResult.ok ? casesResult.cases : [];
+	// Cases are for their assignee: an assistant sees only theirs; everyone else is not notified about
+	// cases handed to someone else (unless tagged in a message there).
+	const myContact = await getContactForUser(locals.user.id);
+	const localStoreBySfdc = new Map(stores.filter((s) => s.sfdc_store_id).map((s) => [s.sfdc_store_id as string, s.id]));
+	const assignees = await getCaseAssignees(
+		cases.map((c) => ({ caseId: c.Id, storeId: (c.sfdcStoreId && localStoreBySfdc.get(c.sfdcStoreId)) || null }))
+	);
+	const assignedToMe = (caseId: string) => {
+		const a = assignees.get(caseId);
+		return !a || !myContact || a.contactId === myContact.contactId;
+	};
+	if (assistant) {
+		const mine = await caseIdsAssignedToUser(locals.user.id, cases.map((c) => c.Id));
+		cases = cases.filter((c) => mine.has(c.Id));
+	}
+	const mentionedRows = myContact
+		? await sql<{ sfdc_message_id: string }[]>`
+			SELECT sfdc_message_id FROM message_mentions WHERE contact_id = ${myContact.contactId} AND created_at > now() - interval '30 days'
+		`
+		: [];
+	const mentionedIds = new Set(mentionedRows.map((r) => r.sfdc_message_id));
+	const visibleCaseIds = new Set(cases.map((c) => c.Id));
 	const caseNumberById = new Map(cases.map((c) => [c.Id, c.CaseNumber]));
 	const caseStoreById = new Map(
 		cases.map((c) => [c.Id, c.sfdcStoreId ? (storeBySfdcId.get(c.sfdcStoreId) ?? null) : null])
@@ -125,6 +157,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	if (caseFilesResult.ok) {
 		for (const f of caseFilesResult.files) {
 			if (f.uploaded) continue;
+			if (!visibleCaseIds.has(f.parentId) || !assignedToMe(f.parentId)) continue;
 			const store = caseStoreById.get(f.parentId) ?? null;
 			const caseNumber = caseNumberById.get(f.parentId) ?? null;
 			items.push({
@@ -138,7 +171,9 @@ export const GET: RequestHandler = async ({ locals }) => {
 		}
 	}
 	const messageItems = aggregateMessageNotifications({
-			case: caseMsgs.ok ? caseMsgs.messages : undefined,
+			case: caseMsgs.ok
+				? caseMsgs.messages.filter((m) => visibleCaseIds.has(m.contextId) && (assignedToMe(m.contextId) || mentionedIds.has(m.Id)))
+				: undefined,
 			store: storeMsgs.ok ? storeMsgs.messages : undefined,
 			account: accountMsgs.ok ? accountMsgs.messages : undefined,
 			currentContactId: user.sfdc_contact_id,

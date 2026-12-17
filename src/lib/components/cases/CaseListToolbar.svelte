@@ -44,6 +44,13 @@
 	/** Opens the Export dialog; null hides the button. */
 	export let onExport: (() => void) | null = null;
 
+	/** Assignee filter: all | me | others | <contact id>. Hidden when there is only one person to pick. */
+	export let assignee = 'all';
+	export let assigneePeople: { id: string; name: string }[] = [];
+	export let assigneeCounts: { me: number; others: number } = { me: 0, others: 0 };
+	export let showAssignee = false;
+	export let onAssignee: (value: string) => void = () => {};
+
 	const LAYOUTS: { id: CaseViewMode; label: string }[] = [
 		{ id: 'table', label: 'Table' },
 		{ id: 'split', label: 'Split' }
@@ -95,6 +102,17 @@
 			on:input={(e) => onSearch(e.currentTarget.value)}
 		/>
 	</div>
+	{#if showAssignee}
+		<label class="assignee">
+			<span class="lbl">Assigned to</span>
+			<select class="form-control" value={assignee} on:change={(e) => onAssignee(e.currentTarget.value)} aria-label="Filter by assignee">
+				<option value="all">Everyone</option>
+				<option value="me">Me ({assigneeCounts.me})</option>
+				<option value="others">Delegated to others ({assigneeCounts.others})</option>
+				{#each assigneePeople as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+			</select>
+		</label>
+	{/if}
 	<CaseServiceFilter options={serviceOptions} selected={filters.recordTypes} onChange={onServices} />
 	<CaseExactStatusFilter options={exactStatusOptions} selected={filters.sfStatuses} onChange={onExactStatuses} />
 	<div class="right">
@@ -158,6 +176,8 @@
 	.bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 	.search-wrap { flex: 1; min-width: 220px; max-width: 340px; }
 	.right { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+	.assignee { display: inline-flex; align-items: center; gap: 6px; }
+	.assignee select { width: auto; min-width: 150px; padding: 6px 8px; font-size: 12px; }
 	.locked { font-size: 12px; color: var(--grey-text); }
 	.export { display: inline-flex; align-items: center; gap: 6px; }
 	.count { font-size: 13px; color: var(--grey-text); }

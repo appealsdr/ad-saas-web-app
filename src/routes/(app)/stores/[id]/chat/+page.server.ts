@@ -7,6 +7,7 @@
  * Each send_message action inserts one ai_chat_messages row holding both
  * the question and the provider's answer.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { fail, redirect, error } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
 import type { Actions, PageServerLoad } from './$types';
@@ -30,7 +31,7 @@ async function loadStoreWithSubscription(storeId: string, userId: string): Promi
 		LEFT JOIN accounts acct ON acct.id = s.account_id
 		LEFT JOIN service_contracts asub ON asub.id = acct.active_subscription_contract_id AND asub.status = 'active'
 		LEFT JOIN service_contracts sc ON sc.id = COALESCE(asub.id, s.active_service_contract_id)
-		WHERE s.id = ${storeId} AND s.account_id = u.account_id
+		WHERE s.id = ${storeId} AND s.account_id = u.account_id AND ${storeVisibleTo(userId)}
 		LIMIT 1
 	`;
 	return rows[0] ?? null;

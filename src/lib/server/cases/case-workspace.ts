@@ -53,6 +53,18 @@ import {
 	markConversationRead
 } from '$lib/server/messages/conversation';
 import { logError, describeError } from '$lib/server/error_log';
+import {
+	assignCase,
+	getCaseAssignee,
+	getContactForUser,
+	listAssignableContacts,
+	addStoreAssistant,
+	userMayWorkOnCase,
+	storeVisibleTo
+} from '$lib/server/assistants/access';
+import { inviteAssistant } from '$lib/server/account/contacts';
+import { sendCaseAssignedEmail } from '$lib/server/salesforce/email';
+import { canManageAccountContacts } from '$lib/server/auth/roles';
 import { getClientTodo, isCaseReadyForTechnician, notifyTechnician } from '$lib/server/salesforce/case-auto-status';
 import { getStoreAccessToken } from '$lib/server/spapi';
 import { getAsinAverageDailyRevenue } from '$lib/server/spapi_reports';
@@ -84,6 +96,10 @@ function daysAtRiskFor(caseType: string | null, recordTypeName: string | null): 
 		if (haystack.includes(rule.match)) return rule.days;
 	}
 	return DEFAULT_DAYS_AT_RISK;
+}
+
+function escapeHtml(text: string): string {
+	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -121,7 +137,7 @@ async function loadStore(storeId: string, userId: string): Promise<StoreRow | nu
 	const rows = await sql<StoreRow[]>`
 		SELECT s.id, s.account_id, s.name, s.marketplaces, s.sfdc_store_id
 		FROM stores s JOIN users u ON u.id = ${userId}
-		WHERE s.id = ${storeId} AND s.account_id = u.account_id
+		WHERE s.id = ${storeId} AND s.account_id = u.account_id AND ${storeVisibleTo(userId)}
 		LIMIT 1
 	`;
 	return rows[0] ?? null;
@@ -167,7 +183,7 @@ export async function resolveStoreIdForCase(user: { id: string }, caseId: string
 	const [store] = await sql<{ id: string }[]>`
 		SELECT s.id
 		FROM stores s JOIN users u ON u.id = ${user.id}
-		WHERE s.sfdc_store_id = ${lookup.sfdcStoreId} AND s.account_id = u.account_id
+		WHERE s.sfdc_store_id = ${lookup.sfdcStoreId} AND s.account_id = u.account_id AND ${storeVisibleTo(user.id)}
 		ORDER BY s.id DESC
 		LIMIT 1
 	`;
@@ -205,6 +221,8 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 	if (!isSalesforceId(caseId)) throw error(404, 'Case not found.');
 	const store = await loadStore(storeId, user.id);
 	if (!store) throw error(404, 'Store not found.');
+	// An assistant works only on the cases assigned to them.
+	if (!(await userMayWorkOnCase(user.id, caseId))) throw error(404, 'Case not found.');
 
 	const ctx = { userId: user.id, accountId: store.account_id };
 	// Tenant check + messages: the Case's Store__c must match this (owned) store.
@@ -328,8 +346,23 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 	const waiting = isWaitingOnClientCase(caseResult.record);
 	const clientTodo = waiting ? await getClientTodo(caseId, ctx) : [];
 
+	// Who the case is assigned to, and who it can be handed to (the store's team).
+	const [assignee, assignable, viewer, [roleRow]] = await Promise.all([
+		getCaseAssignee(caseId, store.id),
+		listAssignableContacts(store.id),
+		getContactForUser(user.id),
+		sql<{ role: string }[]>`SELECT role FROM users WHERE id = ${user.id} LIMIT 1`
+	]);
+	const viewerRole = roleRow?.role ?? 'member';
+
 	return {
 		clientTodo,
+		assignee,
+		assignableContacts: assignable.map((c) => ({ contactId: c.contactId, name: c.name, role: c.role })),
+		viewerContactId: viewer?.contactId ?? null,
+		/** Only owners and admins can create a new person from the case; everyone with access can hand it to an existing one. */
+		canInvitePerson: canManageAccountContacts(viewerRole),
+		viewerIsAssistant: viewerRole === 'assistant',
 		/** What the page polls against to notice changes; null when it couldn't be read. */
 		version: versionResult.ok ? versionResult.version : null,
 		storeId: store.id,
@@ -364,7 +397,9 @@ async function postCaseMessage({ request, user, storeId, caseId }: ActionContext
 	const scope = await resolveCaseScope(user, storeId, caseId);
 	if (!scope) throw error(404, 'Case not found.');
 
-	const result = await postConversationMessage(scope, user, await request.formData());
+	const result = await postConversationMessage(scope, user, await request.formData(), {
+		origin: new URL(request.url).origin
+	});
 	if (!result.ok) return fail(result.status, { messageError: result.error, messageBody: result.body });
 	const promptNotify = await isCaseReadyForTechnician(caseId, { userId: user.id, accountId: scope.accountId });
 	return { messageSuccess: 'Message sent.', promptNotify };
@@ -386,6 +421,7 @@ export function createCaseActions<P extends Partial<Record<string, string>> & { 
 			if (!isSalesforceId(params.caseId)) throw error(404, 'Case not found.');
 			const storeId = await storeIdFor(locals.user, params);
 			if (!storeId) return fail(502, { [errorKey]: UNVERIFIED_MESSAGE });
+			if (!(await userMayWorkOnCase(locals.user.id, params.caseId))) throw error(404, 'Case not found.');
 			return handler({ request, user: locals.user, storeId, caseId: params.caseId });
 		};
 	}
@@ -416,6 +452,81 @@ export function createCaseActions<P extends Partial<Record<string, string>> & { 
 		post_message: action('messageError', postCaseMessage),
 		/** Back-compat alias for the previous action name. */
 		post_comment: action('messageError', postCaseMessage),
+
+		/**
+		 * Hand the case to someone else: a person the store offers, or a new assistant created on the spot.
+		 * Optional note is posted to the case chat tagging the new assignee (so they get the context and
+		 * an email), and the assignee gets an email of their own.
+		 */
+		assign_case: action('assignError', async ({ request, user, storeId, caseId }) => {
+			const store = await requireCaseAccess(user, storeId, caseId);
+			if (!store) return fail(502, { assignError: UNVERIFIED_MESSAGE });
+			const form = await request.formData();
+			const note = String(form.get('note') ?? '').trim().slice(0, 2000);
+			let contactId = String(form.get('contactId') ?? '').trim();
+
+			const [actor] = await sql<{ role: string; account_id: string | null; sfdc_account_id: string | null }[]>`
+				SELECT u.role, u.account_id, COALESCE(u.sfdc_account_id, a.sfdc_account_id) AS sfdc_account_id
+				FROM users u LEFT JOIN accounts a ON a.id = u.account_id WHERE u.id = ${user.id} LIMIT 1
+			`;
+			if (!actor?.account_id || actor.account_id !== store.account_id) throw error(404, 'Case not found.');
+
+			if (contactId === '__new__') {
+				if (!canManageAccountContacts(actor.role)) {
+					return fail(403, { assignError: 'Only account owners and admins can add a new person.' });
+				}
+				const invited = await inviteAssistant({
+					accountId: store.account_id,
+					actorUserId: user.id,
+					sfdcAccountId: actor.sfdc_account_id,
+					firstName: String(form.get('firstName') ?? ''),
+					lastName: String(form.get('lastName') ?? ''),
+					email: String(form.get('email') ?? ''),
+					origin: new URL(request.url).origin
+				});
+				if (!invited.ok) return fail(invited.status, { assignError: invited.error });
+				const attached = await addStoreAssistant({ storeId: store.id, accountId: store.account_id, contactId: invited.contactId, actorUserId: user.id });
+				if (!attached.ok) return fail(attached.status, { assignError: attached.error });
+				contactId = invited.contactId;
+			}
+			if (!contactId) return fail(400, { assignError: 'Choose who to assign this case to.' });
+
+			const result = await assignCase({ storeId: store.id, caseId, contactId, actorUserId: user.id, accountId: store.account_id });
+			if (!result.ok) return fail(result.status, { assignError: result.error });
+
+			const [me, caseInfo] = await Promise.all([
+				getContactForUser(user.id),
+				fetchCase(caseId, { userId: user.id, accountId: store.account_id })
+			]);
+			const origin = new URL(request.url).origin;
+			if (note) {
+				// Tag the new assignee in the case chat; the post also emails them (mention).
+				const scope = await resolveCaseScope(user, storeId, caseId);
+				if (scope) {
+					const tag = `<span class="mention" data-contact="${result.assignee.contactId}">@${escapeHtml(result.assignee.name)}</span>`;
+					const body = new FormData();
+					body.set('body', `<p>${tag} ${escapeHtml(note)}</p>`);
+					await postConversationMessage(scope, user, body, { origin });
+				}
+			}
+			if (result.assignee.userId && result.assignee.userId !== user.id && !note) {
+				await sendCaseAssignedEmail({
+					to: result.assignee.email,
+					assigneeName: result.assignee.name,
+					assignedByName: me?.name ?? user.displayName,
+					caseNumber: caseInfo.ok ? caseInfo.record.CaseNumber : null,
+					subject: caseInfo.ok ? caseInfo.record.Subject : null,
+					storeName: store.name,
+					storeId: store.id,
+					caseId,
+					origin,
+					sfdcContactId: result.assignee.sfdcContactId,
+					userId: user.id,
+					accountId: store.account_id
+				});
+			}
+			return { assignSuccess: `Case assigned to ${result.assignee.name}.` };
+		}),
 
 		/** The client's "Notify technician": a case waiting on them moves to In Progress - Tech. */
 		notify_technician: action('notifyError', async ({ user, storeId, caseId }) => {

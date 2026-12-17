@@ -27,6 +27,7 @@ export interface SessionUser {
 	accountId: string | null;
 	sfdcContactId: string | null;
 	sfdcAccountId: string | null;
+	role: string;
 	/** True for admin "view as user" sessions: browse only, no mutations. */
 	readOnly: boolean;
 	sessionId: string;
@@ -85,6 +86,7 @@ export async function getSessionUser(rawToken: string): Promise<SessionUser | nu
 			account_id: string | null;
 			sfdc_contact_id: string | null;
 			sfdc_account_id: string | null;
+			role: string;
 			is_active: boolean;
 			read_only: boolean;
 			session_id: string;
@@ -93,7 +95,7 @@ export async function getSessionUser(rawToken: string): Promise<SessionUser | nu
 	>`
 		SELECT s.user_id, s.expires_at,
 		       u.email, u.display_name, u.avatar_url, u.account_id,
-		       u.sfdc_contact_id, u.sfdc_account_id, u.is_active,
+		       u.sfdc_contact_id, u.sfdc_account_id, u.is_active, u.role,
 		       s.read_only, s.id AS session_id, imp.email AS imp_email
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
@@ -118,6 +120,7 @@ export async function getSessionUser(rawToken: string): Promise<SessionUser | nu
 		accountId: row.account_id,
 		sfdcContactId: row.sfdc_contact_id,
 		sfdcAccountId: row.sfdc_account_id,
+		role: row.role,
 		readOnly: row.read_only,
 		sessionId: row.session_id,
 		impersonatedByEmail: row.imp_email

@@ -1,5 +1,5 @@
 // ─── Auth ────────────────────────────────────────────────────────
-export type UserRole = 'owner' | 'admin' | 'member';
+export type UserRole = 'owner' | 'admin' | 'member' | 'assistant';
 
 export interface User {
 	id: string;

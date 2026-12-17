@@ -14,6 +14,7 @@
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import RequiredFiles from '$components/files/RequiredFiles.svelte';
 	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
+	import CaseAssignment from '$components/cases/CaseAssignment.svelte';
 	import { isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { watchCaseVersion } from '$lib/cases/refresh';
 	import { refreshAfterCaseMutation } from '$lib/cases/refresh-client';
@@ -175,6 +176,15 @@
 				<dt>ASIN</dt>
 				<dd>{data.case.asin || '—'}</dd>
 			</dl>
+			<CaseAssignment
+				assignee={data.assignee}
+				contacts={data.assignableContacts}
+				viewerContactId={data.viewerContactId}
+				canInvitePerson={data.canInvitePerson}
+				successMessage={form?.assignSuccess}
+				errorMessage={form?.assignError}
+				{onMutated}
+			/>
 		</div>
 		<!-- ── Onboarding information (only when the case has an onboarding config) ── -->
 			{#if onboarding}

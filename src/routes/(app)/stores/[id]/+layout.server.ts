@@ -6,6 +6,7 @@
  * record has AI Chat / AI Assistant enabled — the AI Chat tab and its
  * "Assistance" sub-tab only render when the corresponding flag is true.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { redirect, error } from '@sveltejs/kit';
 import type { LayoutServerLoad } from './$types';
 import { sql } from '$lib/server/db';
@@ -31,7 +32,7 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
 		LEFT JOIN accounts acct ON acct.id = s.account_id
 		LEFT JOIN service_contracts asub ON asub.id = acct.active_subscription_contract_id AND asub.status = 'active'
 		LEFT JOIN service_contracts sc ON sc.id = COALESCE(asub.id, s.active_service_contract_id)
-		WHERE s.id = ${params.id} AND s.account_id = u.account_id
+		WHERE s.id = ${params.id} AND s.account_id = u.account_id AND ${storeVisibleTo(locals.user.id)}
 		LIMIT 1
 	`;
 	if (!row) throw error(404, 'Store not found.');

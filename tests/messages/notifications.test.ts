@@ -19,6 +19,12 @@ const { sqlQueue, sqlMock, sf } = vi.hoisted(() => {
 });
 vi.mock('$lib/server/db', () => ({ sql: (...a: unknown[]) => (sqlMock as any)(...a) }));
 vi.mock('$lib/server/salesforce', () => sf);
+vi.mock('$lib/server/assistants/access', () => ({
+	isAssistantUser: async () => false,
+	getContactForUser: async () => null,
+	getCaseAssignees: async () => new Map(),
+	caseIdsAssignedToUser: async () => new Set<string>()
+}));
 
 import { aggregateMessageNotifications } from '../../src/lib/server/messages/notifications';
 import { GET } from '../../src/routes/api/notifications/+server';

@@ -4,6 +4,7 @@
  * Returns a 302 redirect to a presigned S3 download URL valid for 5 minutes.
  * Authorization: the doc's store must belong to the signed-in user's account.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { sql } from '$lib/server/db';
@@ -22,6 +23,7 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 		WHERE d.id = ${params.docId}
 		  AND d.sfdc_case_id = ${params.caseId}
 		  AND s.account_id = u.account_id
+		  AND ${storeVisibleTo(locals.user.id)}
 		LIMIT 1
 	`;
 	const row = rows[0];

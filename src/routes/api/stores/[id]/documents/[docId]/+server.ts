@@ -9,6 +9,7 @@
  *
  * Tenancy: the document's store must belong to the user's account.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { sql } from '$lib/server/db';
@@ -36,6 +37,7 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 		WHERE d.id = ${params.docId}
 		  AND s.id = ${params.id}
 		  AND s.account_id = u.account_id
+		  AND ${storeVisibleTo(locals.user.id)}
 		LIMIT 1
 	`;
 	const row = rows[0];

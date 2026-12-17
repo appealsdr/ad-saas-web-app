@@ -269,3 +269,87 @@ If you did not sign up, you can safely ignore this email — no account will be 
 		throw e;
 	}
 }
+
+
+/** Plain-text link line for the notification emails below. */
+function caseLink(origin: string, storeId: string, caseId: string): string {
+	return `${origin.replace(/\/$/, '')}/stores/${storeId}/issues/${caseId}`;
+}
+
+async function sendBestEffort(
+	to: string,
+	subject: string,
+	body: string,
+	operation: string,
+	context: { userId?: string; accountId?: string; sfdcContactId?: string | null }
+): Promise<void> {
+	try {
+		await sendEmailViaSalesforce({ emailAddresses: to, emailSubject: subject, emailBody: body, senderDisplayName: 'Appeals Doctor' });
+		if (context.sfdcContactId) await logEmailToContact(context.sfdcContactId, { toAddress: to, subject, textBody: body }, context);
+	} catch (e) {
+		await logError({
+			source: 'salesforce.email',
+			operation,
+			severity: 'warn',
+			userId: context.userId,
+			accountId: context.accountId,
+			errorMessage: e instanceof Error ? e.message : String(e),
+			context: { to }
+		});
+	}
+}
+
+/** "A case was assigned to you". Never throws: the assignment is already saved. */
+export async function sendCaseAssignedEmail(args: {
+	to: string;
+	assigneeName: string;
+	assignedByName: string;
+	caseNumber: string | null;
+	subject: string | null;
+	storeName: string;
+	storeId: string;
+	caseId: string;
+	origin: string;
+	note?: string | null;
+	sfdcContactId?: string | null;
+	userId?: string;
+	accountId?: string;
+}): Promise<void> {
+	const label = args.caseNumber ? `Case ${args.caseNumber}` : 'A case';
+	const body = `
+Hello ${args.assigneeName},
+
+${args.assignedByName} assigned ${label}${args.subject ? ` (${args.subject})` : ''} on ${args.storeName} to you.
+${args.note ? `\nNote: ${args.note}\n` : ''}
+Open the case: ${caseLink(args.origin, args.storeId, args.caseId)}
+
+— The Appeals Doctor Team
+`.trim();
+	await sendBestEffort(args.to, `${label} was assigned to you`, body, 'send_case_assigned', args);
+}
+
+/** "You were tagged in a conversation". Never throws. */
+export async function sendMentionEmail(args: {
+	to: string;
+	name: string;
+	byName: string;
+	where: string;
+	preview: string;
+	link: string;
+	sfdcContactId?: string | null;
+	userId?: string;
+	accountId?: string;
+}): Promise<void> {
+	const body = `
+Hello ${args.name},
+
+${args.byName} mentioned you in ${args.where}:
+
+"${args.preview}"
+
+Open the conversation: ${args.link}
+
+— The Appeals Doctor Team
+`.trim();
+	await sendBestEffort(args.to, `${args.byName} mentioned you in ${args.where}`, body, 'send_mention', args);
+}

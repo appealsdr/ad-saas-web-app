@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/stores';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
 	import type { PageData, ActionData } from './$types';
@@ -50,7 +51,9 @@
 <svelte:head><title>Stores — Appeals Doctor</title></svelte:head>
 
 <Topbar title="Stores" subtitle="Amazon seller accounts">
-	<button class="btn btn-primary btn-sm" data-mutates on:click={() => (showCreate = true)}>+ Add Store</button>
+	{#if $page.data.user?.role !== 'assistant'}
+		<button class="btn btn-primary btn-sm" data-mutates on:click={() => (showCreate = true)}>+ Add Store</button>
+	{/if}
 </Topbar>
 
 <div class="content-area">
@@ -85,9 +88,11 @@
 					</div>
 				</li>
 			</ol>
-			<button class="btn btn-primary btn-lg" data-mutates on:click={() => (showCreate = true)}>
-				Add my first store
-			</button>
+			{#if $page.data.user?.role !== 'assistant'}
+				<button class="btn btn-primary btn-lg" data-mutates on:click={() => (showCreate = true)}>
+					Add my first store
+				</button>
+			{/if}
 			<div class="empty-hint">Nothing to pay yet</div>
 		</div>
 	{:else}

@@ -10,6 +10,7 @@ import { sql } from '$lib/server/db';
 import { listCasesForAccount, listCasesForStores } from '$lib/server/salesforce';
 import { isSalesforceId } from '$lib/server/salesforce/soql';
 import type { IssueRow } from '$lib/cases/case-list';
+import { caseIdsAssignedToUser, getCaseAssignees, isAssistantUser } from '$lib/server/assistants/access';
 
 interface StoreRow {
 	id: string;
@@ -23,11 +24,22 @@ export type AccountCases =
 
 /** Cases without their outstanding steps (the list adds those for open cases). */
 export async function listAccountCases(accountId: string, userId: string): Promise<AccountCases> {
-	const stores = await sql<StoreRow[]>`
-		SELECT id, name, sfdc_store_id
-		FROM stores WHERE account_id = ${accountId}
-		ORDER BY id
-	`;
+	const assistant = await isAssistantUser(userId);
+	// An assistant sees only the stores they are attached to (and, below, only their own cases).
+	const stores = assistant
+		? await sql<StoreRow[]>`
+			SELECT s.id, s.name, s.sfdc_store_id
+			FROM stores s
+			JOIN store_assistants sa ON sa.store_id = s.id
+			JOIN account_contacts ac ON ac.id = sa.contact_id AND ac.user_id = ${userId}
+			WHERE s.account_id = ${accountId}
+			ORDER BY s.id
+		`
+		: await sql<StoreRow[]>`
+			SELECT id, name, sfdc_store_id
+			FROM stores WHERE account_id = ${accountId}
+			ORDER BY id
+		`;
 	const linkedStores = stores.filter((s) => s.sfdc_store_id);
 
 	// Map sfdc_store_id → { localId, name } for joining cases back.
@@ -43,7 +55,7 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 
 	// One query by account (no Id list, no store limit); the store list is only the fallback.
 	const ctx = { userId, accountId };
-	const result = sfdcAccountId
+	const result = sfdcAccountId && !assistant
 		? await listCasesForAccount(sfdcAccountId, ctx)
 		: await listCasesForStores(
 				linkedStores.map((s) => s.sfdc_store_id as string),
@@ -51,9 +63,25 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 			);
 	if (!result.ok) return { ok: false, error: result.error, storesTotal: stores.length };
 
-	const issues: IssueRow[] = result.cases.map((c) => {
+	let rows = result.cases;
+	if (assistant) {
+		const mine = await caseIdsAssignedToUser(userId, rows.map((c) => c.Id));
+		rows = rows.filter((c) => mine.has(c.Id));
+	}
+	const assignees = await getCaseAssignees(
+		rows.map((c) => ({ caseId: c.Id, storeId: (c.sfdcStoreId && storeBySfdcId.get(c.sfdcStoreId)?.localId) || null }))
+	);
+	const issues: IssueRow[] = rows.map((c) => {
 		const local = c.sfdcStoreId ? storeBySfdcId.get(c.sfdcStoreId) ?? null : null;
-		return { ...c, localStoreId: local?.localId ?? null, storeName: local?.name ?? null };
+		const a = assignees.get(c.Id);
+		return {
+			...c,
+			localStoreId: local?.localId ?? null,
+			storeName: local?.name ?? null,
+			assigneeContactId: a?.contactId ?? null,
+			assigneeUserId: a?.userId ?? null,
+			assigneeName: a?.name ?? null
+		};
 	});
 	return { ok: true, issues, storesTotal: stores.length };
 }

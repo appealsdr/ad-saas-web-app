@@ -15,9 +15,13 @@
  * Messages are sanitized here, before they reach the browser ({@html} rendering),
  * and Salesforce/database error details are logged, never returned to the client.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { sql } from '$lib/server/db';
 import { logError } from '$lib/server/error_log';
-import { sanitizeMessageHtml, validateMessageBody } from '$lib/server/sanitize';
+import { sanitizeMessageHtml, validateMessageBody, extractMentionedContactIds, htmlToText } from '$lib/server/sanitize';
+import { listMentionableContacts, recordMentions, getContactForUser } from '$lib/server/assistants/access';
+import { sendMentionEmail } from '$lib/server/salesforce/email';
+import { env } from '$env/dynamic/private';
 import {
 	listAppMessages,
 	createAppMessage,
@@ -38,6 +42,8 @@ export interface ConversationScope {
 	contextId: string | null;
 	/** Local account that owns the context (tenant). */
 	accountId: string;
+	/** Local store the conversation belongs to (store and case conversations); null for the account one. */
+	storeId?: string | null;
 	/** Why the conversation can't be used (not linked to Salesforce, ...). */
 	unavailableReason: string | null;
 	/** Display metadata for the scope header. */
@@ -69,6 +75,7 @@ export async function resolveAccountScope(user: SessionUser): Promise<Conversati
 		contextType: 'Account',
 		contextId: row.sfdc_account_id,
 		accountId: row.account_id,
+		storeId: null,
 		unavailableReason: row.sfdc_account_id
 			? null
 			: 'This account is not linked to Salesforce yet, so account messages are unavailable.',
@@ -87,7 +94,7 @@ async function loadOwnedStore(user: SessionUser, storeId: string): Promise<Store
 	const [row] = await sql<StoreScopeRow[]>`
 		SELECT s.id, s.account_id, s.name, s.sfdc_store_id
 		FROM stores s JOIN users u ON u.id = ${user.id}
-		WHERE s.id = ${storeId} AND s.account_id = u.account_id
+		WHERE s.id = ${storeId} AND s.account_id = u.account_id AND ${storeVisibleTo(user.id)}
 		LIMIT 1
 	`;
 	return row ?? null;
@@ -105,6 +112,7 @@ export async function resolveStoreScope(
 		contextType: 'Store__c',
 		contextId: store.sfdc_store_id,
 		accountId: store.account_id,
+		storeId: store.id,
 		unavailableReason: store.sfdc_store_id
 			? null
 			: 'This store is not linked to Salesforce yet, so store messages are unavailable.',
@@ -129,6 +137,7 @@ export async function resolveCaseScope(
 		kind: 'case' as const,
 		contextType: 'Case' as const,
 		accountId: store.account_id,
+		storeId: store.id,
 		label: store.name
 	};
 	if (!store.sfdc_store_id) {
@@ -160,6 +169,19 @@ async function getContactId(user: SessionUser): Promise<string | null> {
 	return row?.sfdc_contact_id ?? null;
 }
 
+/** People the sender can tag: the store's team, never themselves. */
+async function loadMentionables(scope: ConversationScope, user: SessionUser) {
+	if (!scope.storeId) return [];
+	try {
+		const me = await getContactForUser(user.id);
+		return (await listMentionableContacts(scope.storeId))
+			.filter((c) => c.contactId !== me?.contactId)
+			.map((c) => ({ contactId: c.contactId, name: c.name }));
+	} catch {
+		return []; // tagging is a convenience: never block the conversation
+	}
+}
+
 export async function loadConversation(
 	scope: ConversationScope,
 	user: SessionUser
@@ -175,7 +197,8 @@ export async function loadConversation(
 		sendDisabledReason: contactId ? null : NOT_LINKED_CONTACT,
 		messages: [],
 		error: null,
-		currentContactId: contactId
+		currentContactId: contactId,
+		mentionables: await loadMentionables(scope, user)
 	};
 	if (!scope.contextId) return base;
 
@@ -192,14 +215,15 @@ export async function loadConversation(
 }
 
 export type PostResult =
-	| { ok: true }
+	| { ok: true; messageId: string }
 	| { ok: false; status: number; error: string; body: string };
 
 /** Validate → check contact + context → create. `body` echoes input for form repopulation. */
 export async function postConversationMessage(
 	scope: ConversationScope,
 	user: SessionUser,
-	form: FormData
+	form: FormData,
+	opts: { origin?: string } = {}
 ): Promise<PostResult> {
 	const rawBody = String(form.get('body') ?? '');
 	const replyToMessageId = String(form.get('replyToMessageId') ?? '').trim() || null;
@@ -237,7 +261,65 @@ export async function postConversationMessage(
 			body: checked.body
 		};
 	}
-	return { ok: true };
+	await notifyMentions(scope, user, created.id, checked.body, opts.origin);
+	return { ok: true, messageId: created.id };
+}
+
+/** Where a tagged person lands: the case, or the store's chat. */
+function conversationLink(scope: ConversationScope, origin: string): string {
+	const base = origin.replace(/\/$/, '');
+	if (!scope.storeId) return `${base}/accounts`;
+	return scope.kind === 'case' && scope.contextId
+		? `${base}/stores/${scope.storeId}/issues/${scope.contextId}`
+		: `${base}/stores/${scope.storeId}`;
+}
+
+/** Record who was tagged and email them. Best effort: the message is already sent. */
+async function notifyMentions(
+	scope: ConversationScope,
+	user: SessionUser,
+	messageId: string,
+	sanitizedBody: string,
+	origin = env.ORIGIN ?? ''
+): Promise<void> {
+	try {
+		const tagged = extractMentionedContactIds(sanitizedBody);
+		if (!scope.storeId || !scope.contextId || tagged.length === 0) return;
+		const ids = await recordMentions({
+			storeId: scope.storeId,
+			messageId,
+			contextType: scope.contextType,
+			contextId: scope.contextId,
+			contactIds: tagged,
+			actorUserId: user.id
+		});
+		if (ids.length === 0) return;
+		const [me, people] = await Promise.all([getContactForUser(user.id), listMentionableContacts(scope.storeId)]);
+		const preview = htmlToText(sanitizedBody).slice(0, 300);
+		const where = scope.kind === 'case' ? 'a case conversation' : 'a store conversation';
+		for (const c of people.filter((p) => ids.includes(p.contactId) && p.contactId !== me?.contactId)) {
+			await sendMentionEmail({
+				to: c.email,
+				name: c.name,
+				byName: me?.name ?? 'A teammate',
+				where,
+				preview,
+				link: conversationLink(scope, origin),
+				sfdcContactId: c.sfdcContactId,
+				userId: user.id,
+				accountId: scope.accountId
+			});
+		}
+	} catch (e) {
+		await logError({
+			source: 'messages.mentions',
+			operation: 'notify',
+			severity: 'warn',
+			userId: user.id,
+			accountId: scope.accountId,
+			errorMessage: e instanceof Error ? e.message : String(e)
+		});
+	}
 }
 
 export async function markConversationRead(

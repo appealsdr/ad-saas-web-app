@@ -16,4 +16,6 @@ export type CaseActionForm = {
 	promptNotify?: boolean;
 	notifySuccess?: string;
 	notifyError?: string;
+	assignSuccess?: string;
+	assignError?: string;
 } | null;

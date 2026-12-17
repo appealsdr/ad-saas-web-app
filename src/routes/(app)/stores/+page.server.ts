@@ -11,8 +11,9 @@
  *   3. Best-effort POST to Salesforce Store__c; on success store sfdc_store_id.
  *   4. Return the new store id — UI navigates to /stores/<id>/connect to kick off SP-API.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { isClosedCase } from '$lib/cases/case-status';
-import { fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
 import {
@@ -66,7 +67,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			WHERE service_contract_id = sc.id
 			ORDER BY created_at ASC LIMIT 1
 		) scli ON TRUE
-		WHERE s.account_id = ${user.account_id}
+		WHERE s.account_id = ${user.account_id} AND ${storeVisibleTo(locals.user.id)}
 		ORDER BY s.created_at DESC
 	`;
 
@@ -132,6 +133,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
 	create_store: async ({ request, locals }) => {
 		if (!locals.user) throw redirect(303, '/login');
+		if (locals.user.role === 'assistant') throw error(403, 'Assistants cannot create stores.');
 
 		const data = await request.formData();
 		const name               = String(data.get('name') ?? '').trim();

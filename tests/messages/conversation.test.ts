@@ -16,6 +16,14 @@ const { sqlQueue, sqlMock, sf } = vi.hoisted(() => {
 vi.mock('$lib/server/db', () => ({ sql: (...a: unknown[]) => (sqlMock as any)(...a) }));
 vi.mock('$lib/server/error_log', () => ({ logError: vi.fn(async () => {}) }));
 vi.mock('$lib/server/salesforce', () => sf);
+// The store-visibility SQL fragment is built with the (mocked) sql tag; stub the whole module.
+vi.mock('$lib/server/assistants/access', () => ({
+	storeVisibleTo: () => ({}),
+	listMentionableContacts: vi.fn(async () => []),
+	recordMentions: vi.fn(async () => []),
+	getContactForUser: vi.fn(async () => null)
+}));
+vi.mock('$lib/server/salesforce/email', () => ({ sendMentionEmail: vi.fn(async () => {}) }));
 
 import {
 	resolveAccountScope,
@@ -167,7 +175,7 @@ describe('postConversationMessage (send actions)', () => {
 		queueSql([{ sfdc_contact_id: CONTACT }]);
 		sf.createAppMessage.mockResolvedValue({ ok: true, id: 'm9' });
 		const res = await postConversationMessage(scope, USER, form({ body: '<p>Hi</p>' }));
-		expect(res).toEqual({ ok: true });
+		expect(res).toEqual({ ok: true, messageId: 'm9' });
 		expect(sf.createAppMessage).toHaveBeenCalledWith(
 			{ contextType: type, contextId: id, senderContactId: CONTACT, body: '<p>Hi</p>', replyToMessageId: null },
 			expect.objectContaining({ userId: 'user-1', accountId: 'acct-1' })
