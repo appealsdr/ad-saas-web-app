@@ -67,6 +67,7 @@ export const INVENTORY: TableEntry[] = [
 	{ name: 'signup_links', view: null, note: 'Single-use Salesforce sign-up link nonces (AD-1934). Metadata only.', hidden: [] },
 	{ name: 'email_verification_tokens', view: null, note: 'Email verification tokens (hashes). Metadata only.', hidden: ['*'] },
 	{ name: 'account_merges', view: null, note: 'Account merge records (choices and moved ids). Metadata only.', hidden: [] },
+	{ name: 'store_merges', view: null, note: 'Store merge records (choices, retired store snapshot, moved rows). Metadata only.', hidden: [] },
 	{ name: 'balance_payment_applications', view: null, note: 'Idempotency ledger for deposit balance payments (PaymentIntent → Payment__c). Metadata only.', hidden: [] },
 	{ name: 'admin_login_challenges', view: null, note: 'Metadata only: every column is security state (token hash, attempts, next path).', hidden: ['*'] },
 	{ name: 'admin_rate_limits', view: null, note: 'Metadata only: rate-limit keys embed emails and IP addresses.', hidden: ['*'] },
