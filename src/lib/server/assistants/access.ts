@@ -38,6 +38,9 @@ export interface ContactSummary {
 	contactId: string;
 	userId: string | null;
 	name: string;
+	firstName?: string;
+	lastName?: string;
+	phone?: string | null;
 	email: string;
 	role: string | null;
 	sfdcContactId: string | null;
@@ -49,6 +52,7 @@ interface ContactRow {
 	first_name: string | null;
 	last_name: string;
 	email: string;
+	phone?: string | null;
 	role: string | null;
 	sfdc_contact_id: string | null;
 }
@@ -58,6 +62,9 @@ function toSummary(r: ContactRow): ContactSummary {
 		contactId: r.contact_id,
 		userId: r.user_id,
 		name: `${r.first_name ? r.first_name + ' ' : ''}${r.last_name}`.trim(),
+		firstName: r.first_name ?? '',
+		lastName: r.last_name,
+		phone: r.phone ?? null,
 		email: r.email,
 		role: r.role,
 		sfdcContactId: r.sfdc_contact_id
@@ -78,7 +85,7 @@ export async function getContactForUser(userId: string): Promise<ContactSummary 
 /** Assistants attached to a store. */
 export async function listStoreAssistants(storeId: string): Promise<ContactSummary[]> {
 	const rows = await sql<ContactRow[]>`
-		SELECT ac.id AS contact_id, ac.user_id, ac.first_name, ac.last_name, ac.email, u.role, ac.sfdc_contact_id
+		SELECT ac.id AS contact_id, ac.user_id, ac.first_name, ac.last_name, ac.email, ac.phone, u.role, ac.sfdc_contact_id
 		FROM store_assistants sa
 		JOIN account_contacts ac ON ac.id = sa.contact_id
 		LEFT JOIN users u ON u.id = ac.user_id

@@ -123,6 +123,8 @@
 	// ── Store Details records (mockup: cards that open a records overlay) ──
 	type RecId = 'info' | 'poc' | 'assistants' | 'spapi' | 'spn' | 'health';
 	let openRec: RecId | null = null;
+	let asstModal: 'add' | 'edit' | null = null;
+	let asstEdit: { contactId: string; firstName?: string; lastName?: string; phone?: string | null; email: string } | null = null;
 	const dash = (v: string | null | undefined) => (v && v.trim() ? v : '—');
 	$: marketplaceText = data.store.marketplaces?.split(';').join(', ') ?? '';
 	$: pocText = data.pointOfContact ? contactLabel(data.pointOfContact).split(' · ').slice(0, 2).join(' · ') : '—';
@@ -486,6 +488,8 @@
 									<button class="btn-sm btn-orange" type="submit" disabled={syncing}>{syncing ? 'Syncing…' : 'Sync to Salesforce'}</button>
 								</form>
 							{/if}
+						{:else if currentRec.id === 'assistants'}
+							<button class="btn-sm btn-orange" type="button" data-mutates on:click={() => { asstEdit = null; asstModal = 'add'; }}>+ Add assistant</button>
 						{:else if currentRec.id === 'spapi'}
 							<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
 								{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
@@ -538,10 +542,17 @@
 						{#each data.storeAssistants as a (a.contactId)}
 							<li>
 								<span><strong>{a.name}</strong> <em>{a.email}</em></span>
-								<form method="POST" action="?/remove_store_assistant" use:enhance>
-									<input type="hidden" name="contactId" value={a.contactId} />
-									<button type="submit" class="btn btn-outline btn-sm" data-mutates>Remove</button>
-								</form>
+								<div class="asst-row-actions">
+									<button type="button" class="btn btn-outline btn-sm" data-mutates on:click={() => { asstEdit = a; asstModal = 'edit'; }}>Edit</button>
+									<form method="POST" action="?/resend_assistant_invite" use:enhance>
+										<input type="hidden" name="contactId" value={a.contactId} />
+										<button type="submit" class="btn btn-outline btn-sm" data-mutates title="Email a new set-password link">Resend invite</button>
+									</form>
+									<form method="POST" action="?/remove_store_assistant" use:enhance>
+										<input type="hidden" name="contactId" value={a.contactId} />
+										<button type="submit" class="btn btn-outline btn-sm" data-mutates>Remove</button>
+									</form>
+								</div>
 							</li>
 						{:else}
 							<li class="empty">No assistants on this store yet.</li>
@@ -556,17 +567,6 @@
 							<button type="submit" class="btn btn-outline btn-sm" data-mutates>Add</button>
 						</form>
 					{/if}
-					<form method="POST" action="?/invite_store_assistant" class="asst-new" use:enhance={() => async ({ update, result }) => { await update({ reset: result.type === 'success' }); }}>
-						<div class="asst-new-title">Add a new assistant</div>
-						<div class="asst-new-grid">
-							<input class="form-control" name="firstName" placeholder="First name" autocomplete="off" />
-							<input class="form-control" name="lastName" placeholder="Last name *" required autocomplete="off" />
-							<input class="form-control" name="email" type="email" placeholder="Email *" required autocomplete="off" />
-							<input class="form-control" name="phone" placeholder="Phone" autocomplete="off" />
-						</div>
-						<p class="poc-hint">They get an email to set their own password. A Salesforce Contact titled “Assistant” is created on the account.</p>
-						<button type="submit" class="btn btn-primary btn-sm" data-mutates>Create &amp; add to this store</button>
-					</form>
 				{:else if currentRec.id === 'spapi'}
 					<div class="ov-fields">
 						<div><span>Status</span><strong><span class={`badge ${spapiBadgeClass(data.store.spapiStatus)}`}>{spapiLabel(data.store.spapiStatus)}</span></strong></div>
@@ -593,6 +593,60 @@
 					</div>
 				{/if}
 			</section>
+		</div>
+	</div>
+{/if}
+
+<!-- ════════════ Assistant add / edit popup ════════════ -->
+{#if asstModal}
+	<div class="modal-overlay open" on:click={() => (asstModal = null)} role="presentation">
+		<div class="modal-box md" on:click|stopPropagation role="dialog" aria-labelledby="asst-title">
+			<div class="modal-hdr">
+				<h3 id="asst-title">{asstModal === 'add' ? 'Add assistant' : 'Edit assistant'}</h3>
+				<button type="button" class="modal-x" on:click={() => (asstModal = null)} aria-label="Close">✕</button>
+			</div>
+			<div class="modal-body">
+				{#if form?.assistantError}<div class="alert alert-error" style="margin-bottom:14px">{form.assistantError}</div>{/if}
+				<form
+					method="POST"
+					action={asstModal === 'add' ? '?/invite_store_assistant' : '?/update_store_assistant'}
+					use:enhance={() => async ({ update, result }) => {
+						await update({ reset: false });
+						if (result.type === 'success') asstModal = null;
+					}}
+				>
+					{#if asstModal === 'edit' && asstEdit}<input type="hidden" name="contactId" value={asstEdit.contactId} />{/if}
+					<div class="form-grid">
+						<div class="form-group"><label for="as-first">First name</label>
+							<input id="as-first" name="firstName" class="form-control" autocomplete="off" value={asstEdit?.firstName ?? ''} /></div>
+						<div class="form-group"><label for="as-last">Last name *</label>
+							<input id="as-last" name="lastName" class="form-control" required autocomplete="off" value={asstEdit?.lastName ?? ''} /></div>
+						<div class="form-group"><label for="as-email">Email {asstModal === 'add' ? '*' : ''}</label>
+							{#if asstModal === 'add'}
+								<input id="as-email" name="email" type="email" class="form-control" required autocomplete="off" />
+							{:else}
+								<input id="as-email" class="form-control" value={asstEdit?.email ?? ''} disabled />
+							{/if}</div>
+						<div class="form-group"><label for="as-phone">Phone (optional)</label>
+							<input id="as-phone" name="phone" class="form-control" autocomplete="off" value={asstEdit?.phone ?? ''} /></div>
+						<div class="form-group"><label for="as-pw">{asstModal === 'add' ? 'Password (optional)' : 'New password (optional)'}</label>
+							<input id="as-pw" name="password" type="password" class="form-control" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" /></div>
+						<div class="form-group"><label for="as-pw2">Confirm password</label>
+							<input id="as-pw2" name="confirm" type="password" class="form-control" minlength="8" autocomplete="new-password" /></div>
+					</div>
+					<p class="poc-hint">
+						{#if asstModal === 'add'}
+							Set a password to share with them yourself, or leave it empty and they get an email to choose their own. A Salesforce Contact titled “Assistant” is created on the account.
+						{:else}
+							Leave the password empty to keep it unchanged. The email is their sign-in and can't be changed here.
+						{/if}
+					</p>
+					<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+						<button type="button" class="btn btn-outline btn-sm" on:click={() => (asstModal = null)}>Cancel</button>
+						<button type="submit" class="btn btn-primary btn-sm" data-mutates>{asstModal === 'add' ? 'Create & add to this store' : 'Save'}</button>
+					</div>
+				</form>
+			</div>
 		</div>
 	</div>
 {/if}
@@ -1137,6 +1191,7 @@
 	.asst-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--grey-line); border-radius: 8px; font-size: 13px; }
 	.asst-list li em { font-style: normal; color: var(--grey-text); margin-left: 6px; }
 	.asst-list li.empty { color: var(--grey-text); justify-content: flex-start; }
+	.asst-row-actions { display: flex; gap: 6px; align-items: center; }
 	.asst-new { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--grey-line); display: grid; gap: 8px; }
 	.asst-new-title { font-weight: 600; font-size: 13px; color: var(--navy-dark); }
 	.asst-new-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

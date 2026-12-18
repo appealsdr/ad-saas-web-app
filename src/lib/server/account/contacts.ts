@@ -230,12 +230,14 @@ export interface InviteAssistantInput {
 	lastName: string;
 	email: string;
 	phone?: string;
+	/** Optional password chosen by the creator (shared with the assistant themselves). Without it the assistant gets an email link. */
+	password?: string;
 	/** Public origin used for the set-password link in the invitation email. */
 	origin: string;
 }
 
 export type InviteAssistantResult =
-	| { ok: true; contactId: string; userId: string; emailed: boolean }
+	| { ok: true; contactId: string; userId: string; emailed: boolean; passwordSet?: boolean }
 	| { ok: false; error: string; status: number };
 
 /**
@@ -247,6 +249,7 @@ export async function inviteAssistant(input: InviteAssistantInput): Promise<Invi
 	const email = input.email.trim().toLowerCase();
 	if (!input.lastName.trim()) return { ok: false, status: 400, error: 'Last name is required.' };
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+	if (input.password && input.password.length < 8) return { ok: false, status: 400, error: 'Password must be at least 8 characters.' };
 
 	const created = await createAccountTeamUser({
 		accountId: input.accountId,
@@ -256,7 +259,7 @@ export async function inviteAssistant(input: InviteAssistantInput): Promise<Invi
 		email,
 		phone: input.phone?.trim() ?? '',
 		title: 'Assistant',
-		password: generateTempPassword() + generateTempPassword(), // never shown: the invite link sets the real one
+		password: input.password || generateTempPassword() + generateTempPassword(), // without a chosen password: never shown, the invite link sets the real one
 		sfdcAccountId: input.sfdcAccountId,
 		role: 'assistant'
 	});
@@ -277,14 +280,33 @@ export async function inviteAssistant(input: InviteAssistantInput): Promise<Invi
 		});
 	}
 
+	if (input.password) return { ok: true, contactId: created.contactId, userId: created.userId, emailed: false, passwordSet: true };
+	const emailed = await sendAssistantSetupLink({
+		userId: created.userId,
+		email,
+		origin: input.origin,
+		actorUserId: input.actorUserId,
+		accountId: input.accountId
+	});
+	return { ok: true, contactId: created.contactId, userId: created.userId, emailed };
+}
+
+
+/** Create a one-time set-password link (7 days) and email it. Returns whether the email went out. */
+export async function sendAssistantSetupLink(args: {
+	userId: string;
+	email: string;
+	origin: string;
+	actorUserId: string;
+	accountId: string;
+}): Promise<boolean> {
 	const rawToken = randomBytes(32).toString('hex');
 	await sql`
 		INSERT INTO password_reset_tokens (user_id, email, token_hash, expires_at)
-		VALUES (${created.userId}, ${email}, ${createHash('sha256').update(rawToken).digest('hex')}, now() + interval '7 days')
+		VALUES (${args.userId}, ${args.email}, ${createHash('sha256').update(rawToken).digest('hex')}, now() + interval '7 days')
 	`;
-	const emailed = await sendWelcomeSetupLinkEmail(email, `${input.origin.replace(/\/$/, '')}/reset-password?token=${rawToken}`, {
-		userId: input.actorUserId,
-		accountId: input.accountId
+	return sendWelcomeSetupLinkEmail(args.email, `${args.origin.replace(/\/$/, '')}/reset-password?token=${rawToken}`, {
+		userId: args.actorUserId,
+		accountId: args.accountId
 	}).catch(() => false);
-	return { ok: true, contactId: created.contactId, userId: created.userId, emailed };
 }
