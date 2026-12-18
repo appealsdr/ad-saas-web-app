@@ -16,7 +16,7 @@ import { sobjectUpdate, SalesforceApiError } from '$lib/server/salesforce/client
 import { logError, describeError } from '$lib/server/error_log';
 
 /** Case lookup to the Contact the case is assigned to. Staff's Salesforce flow emails them when it changes. */
-export const CASE_ASSIGNED_CONTACT_FIELD = 'Assigned_Contact__c';
+export const CASE_ASSIGNED_CONTACT_FIELD = 'ContactId';
 
 /**
  * SQL condition: the store `s.id` is visible to `userId`. Everyone but an assistant sees every store

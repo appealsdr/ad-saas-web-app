@@ -25,9 +25,9 @@
   `message_mentions` and emails the tagged person (only people the store offers can be tagged).
 
 ## Salesforce setup (not done by the app)
-1. Create lookup **`Case.Assigned_Contact__c`** (→ Contact). The app writes it on every reassignment (best effort;
+1. No new field needed: the app uses the standard **`Case.ContactId`** (→ Contact). It writes it on every reassignment (best effort;
    failures are logged as `assistants.case_assignment`). Field name: `CASE_ASSIGNED_CONTACT_FIELD` in
    `src/lib/server/assistants/access.ts`.
-2. Optional: a record-triggered Flow on change of `Assigned_Contact__c` that emails the new contact. The app already
+2. Optional: a record-triggered Flow on change of `ContactId` that emails the new contact. The app already
    emails the new assignee itself (reassignment without a note) or via the mention email (reassignment with a note),
    so enable only one to avoid duplicates.

@@ -55,7 +55,7 @@ describe.skipIf(!url)('assistant access (real Postgres)', () => {
 
 		const res = await a.assignCase({ storeId: store, caseId: c, contactId: asstC, actorUserId: owner, accountId: acc });
 		expect(res.ok).toBe(true);
-		expect(sfUpdate).toHaveBeenCalledWith('Case', c, { Assigned_Contact__c: '003000000000001AAA' });
+		expect(sfUpdate).toHaveBeenCalledWith('Case', c, { ContactId: '003000000000001AAA' });
 		expect((await a.getCaseAssignee(c, store))).toMatchObject({ contactId: asstC, isDefault: false });
 		expect(await a.userMayWorkOnCase(asst, c)).toBe(true);
 		expect(await a.userMayWorkOnCase(asst2, c)).toBe(false);
