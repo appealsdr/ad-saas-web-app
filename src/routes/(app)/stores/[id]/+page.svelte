@@ -537,14 +537,17 @@
 					<p class="poc-hint" style="margin-top:0">
 						Assistants see this store read-only, can use its chat and upload store files, and have full access to the cases assigned to them.
 					</p>
-					{#if form?.assistantError}<div class="alert alert-error" style="margin-bottom:10px">{form.assistantError}</div>{/if}
+					{#if form?.assistantError && !asstModal}<div class="alert alert-error" style="margin-bottom:10px">{form.assistantError}</div>{/if}
+					{#if form?.assistantSuccess}<div class="alert alert-success" style="margin-bottom:10px">{form.assistantSuccess}</div>{/if}
 					<ul class="asst-list">
 						{#each data.storeAssistants as a (a.contactId)}
 							<li>
 								<span><strong>{a.name}</strong> <em>{a.email}</em></span>
 								<div class="asst-row-actions">
 									<button type="button" class="btn btn-outline btn-sm" data-mutates on:click={() => { asstEdit = a; asstModal = 'edit'; }}>Edit</button>
-									<form method="POST" action="?/resend_assistant_invite" use:enhance>
+									<form method="POST" action="?/resend_assistant_invite" use:enhance={({ cancel }) => {
+										if (!confirm(`Send a new set-password email to ${a.email}?`)) cancel();
+									}}>
 										<input type="hidden" name="contactId" value={a.contactId} />
 										<button type="submit" class="btn btn-outline btn-sm" data-mutates title="Email a new set-password link">Resend invite</button>
 									</form>
