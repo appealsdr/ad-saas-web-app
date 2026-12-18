@@ -121,16 +121,23 @@
 	$: healthFillPct = healthBadge === 'badge-green' ? 90 : healthBadge === 'badge-yellow' ? 55 : healthBadge === 'badge-red' ? 20 : 0;
 
 	// ── Store Details records (mockup: cards that open a records overlay) ──
-	type RecId = 'info' | 'poc' | 'spapi' | 'spn' | 'health';
+	type RecId = 'info' | 'poc' | 'assistants' | 'spapi' | 'spn' | 'health';
 	let openRec: RecId | null = null;
+	let asstModal: 'add' | 'edit' | null = null;
+	let asstEdit: { contactId: string; firstName?: string; lastName?: string; phone?: string | null; email: string } | null = null;
 	const dash = (v: string | null | undefined) => (v && v.trim() ? v : '—');
 	$: marketplaceText = data.store.marketplaces?.split(';').join(', ') ?? '';
 	$: pocText = data.pointOfContact ? contactLabel(data.pointOfContact).split(' · ').slice(0, 2).join(' · ') : '—';
 	$: storeRecords = [
 		{ id: 'info' as RecId, name: 'Store Information', icon: '/icons/store.png', kind: data.store.sfdcStoreId ? 'Local store · mirrored to Salesforce Store__c' : 'Local store · not in Salesforce yet', desc: `${dash(data.store.businessName)} · ${dash(data.store.country)}` },
 		{ id: 'poc' as RecId, name: 'Point of Contact', icon: '/icons/account.png', kind: 'Store contact', desc: pocText },
+		...(data.canManageContacts
+			? [{ id: 'assistants' as RecId, name: 'Assistants', icon: '/icons/account.png', kind: 'Work only on the cases assigned to them', desc: data.storeAssistants.length ? data.storeAssistants.map((a) => a.name).join(', ') : 'No assistants yet' }]
+			: []),
 		{ id: 'spapi' as RecId, name: 'SP-API Connection', icon: '/icons/guidance.png', kind: 'Amazon Selling Partner API', desc: spapiLabel(data.store.spapiStatus) + (data.store.spapiConnectedSellerId ? ` · Selling Partner ID ${data.store.spapiConnectedSellerId}` : '') },
-		{ id: 'spn' as RecId, name: 'SPN Access', icon: '/icons/guidance.png', kind: 'Amazon Service Provider Network', desc: data.store.spnGranted ? 'Access granted' : 'Not granted' },
+		...(data.viewerIsAssistant
+			? []
+			: [{ id: 'spn' as RecId, name: 'SPN Access', icon: '/icons/guidance.png', kind: 'Amazon Service Provider Network', desc: data.store.spnGranted ? 'Access granted' : 'Not granted' }]),
 		{ id: 'health' as RecId, name: 'Store Health', icon: '/icons/case.png', kind: 'From Salesforce Store__c', desc: `${healthLabel} · ${openCount} open case${openCount === 1 ? '' : 's'} on this store` }
 	];
 	$: currentRec = storeRecords.find((r) => r.id === openRec) ?? null;
@@ -155,29 +162,31 @@
 	title={data.store.name}
 	subtitle={data.store.marketplaces?.split(';').join(' · ') ?? 'Store details'}
 >
-	{#if !data.store.sfdcStoreId}
-		<form
-			method="POST"
-			action="?/sync_store"
-			use:enhance={() => {
-				syncing = true;
-				return async ({ update }) => {
-					await update();
-					syncing = false;
-				};
-			}}
-		>
-			<button class="btn-sm btn-nav" type="submit" disabled={syncing}>
-				{syncing ? 'Syncing…' : 'Sync to Salesforce'}
-			</button>
-		</form>
+	{#if !data.viewerIsAssistant}
+		{#if !data.store.sfdcStoreId}
+			<form
+				method="POST"
+				action="?/sync_store"
+				use:enhance={() => {
+					syncing = true;
+					return async ({ update }) => {
+						await update();
+						syncing = false;
+					};
+				}}
+			>
+				<button class="btn-sm btn-nav" type="submit" disabled={syncing}>
+					{syncing ? 'Syncing…' : 'Sync to Salesforce'}
+				</button>
+			</form>
+		{/if}
+		<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
+			{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
+		</a>
+		<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`} target="_blank" rel="noopener">
+			{data.store.spnGranted ? 'SPN access' : 'Connect SPN'}
+		</a>
 	{/if}
-	<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
-		{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
-	</a>
-	<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/spn`} target="_blank" rel="noopener">
-		{data.store.spnGranted ? 'SPN access' : 'Connect SPN'}
-	</a>
 </Topbar>
 
 <div class="content-area">
@@ -189,6 +198,7 @@
 	{#if form?.pocError}<div class="alert alert-error" style="margin-bottom:14px">{form.pocError}</div>{/if}
 	{#if form?.uploadSuccess}<div class="alert alert-success" style="margin-bottom:14px">{form.uploadSuccess}</div>{/if}
 	{#if form?.uploadError}<div class="alert alert-error" style="margin-bottom:14px">{form.uploadError}</div>{/if}
+	{#if form?.assistantSuccess}<div class="alert alert-success" style="margin-bottom:14px">{form.assistantSuccess}</div>{/if}
 
 	{#if showConnectStep && data.store.spapiStatus !== 'connected'}
 		<div class="alert alert-warn" style="display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px">
@@ -314,10 +324,12 @@
 		<div class="card-title">
 			<div class="store-tabs" role="tablist">
 				<button type="button" role="tab" aria-selected={tab === 'cases'} class:on={tab === 'cases'} on:click={() => (tab = 'cases')}>Cases <span>{(data.cases ?? []).length}</span></button>
-				<button type="button" role="tab" aria-selected={tab === 'contracts'} class:on={tab === 'contracts'} on:click={() => (tab = 'contracts')}>Contracts <span>{data.contracts.length}</span></button>
-				<button type="button" role="tab" aria-selected={tab === 'payments'} class:on={tab === 'payments'} on:click={() => (tab = 'payments')}>Payments <span>{data.storePayments.length}</span></button>
+				{#if !data.viewerIsAssistant}
+					<button type="button" role="tab" aria-selected={tab === 'contracts'} class:on={tab === 'contracts'} on:click={() => (tab = 'contracts')}>Contracts <span>{data.contracts.length}</span></button>
+					<button type="button" role="tab" aria-selected={tab === 'payments'} class:on={tab === 'payments'} on:click={() => (tab = 'payments')}>Payments <span>{data.storePayments.length}</span></button>
+				{/if}
 			</div>
-			<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/services`}>+ New Service</a>
+			{#if !data.viewerIsAssistant}<a class="btn-sm btn-orange" href={`/stores/${data.store.id}/services`}>+ New Service</a>{/if}
 		</div>
 
 		{#if tab === 'contracts'}
@@ -388,6 +400,7 @@
 						<th>ASIN</th>
 						<th>Service</th>
 						<th>Status</th>
+						<th>Assigned to</th>
 						<th>Opened</th>
 						<th>Last Modified</th>
 					</tr>
@@ -406,11 +419,12 @@
 							<td>{c.asin ?? '—'}</td>
 							<td>{c.recordTypeName ?? '—'}</td>
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
+							<td>{c.assigneeName ?? '—'}{#if c.assigneeIsDefault}<span class="muted-sm" title="Not assigned explicitly"> (default)</span>{/if}</td>
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 							<td>{fmtDateShort(c.LastModifiedDate)}</td>
 						</tr>
 					{:else}
-						<tr><td colspan="7" style="text-align:center;color:var(--grey-text);padding:20px">No cases in this category</td></tr>
+						<tr><td colspan="8" style="text-align:center;color:var(--grey-text);padding:20px">{data.viewerIsAssistant ? 'No cases are assigned to you on this store.' : 'No cases in this category'}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -462,7 +476,9 @@
 						<div class="ov-name">{currentRec.name}</div>
 					</div>
 					<div class="ov-actions">
-						{#if currentRec.id === 'info'}
+						{#if data.viewerIsAssistant}
+							<!-- Read-only for assistants -->
+						{:else if currentRec.id === 'info'}
 							<button class="btn-sm btn-nav" type="button" data-mutates on:click={() => (editing = true)}>Edit</button>
 							{#if !data.store.sfdcStoreId}
 								<form method="POST" action="?/sync_store" use:enhance={() => {
@@ -472,6 +488,8 @@
 									<button class="btn-sm btn-orange" type="submit" disabled={syncing}>{syncing ? 'Syncing…' : 'Sync to Salesforce'}</button>
 								</form>
 							{/if}
+						{:else if currentRec.id === 'assistants'}
+							<button class="btn-sm btn-orange" type="button" data-mutates on:click={() => { asstEdit = null; asstModal = 'add'; }}>+ Add assistant</button>
 						{:else if currentRec.id === 'spapi'}
 							<a class="btn-sm btn-orange" data-mutates href={`/auth/spapi?store=${data.store.id}`}>
 								{data.store.spapiStatus === 'connected' ? 'Reconnect SP-API' : 'Connect SP-API'}
@@ -503,7 +521,7 @@
 								return async ({ update }) => { savingPoc = false; await update(); };
 							}}>
 							<select name="contactId" class="form-control poc-select" disabled={savingPoc}>
-								{#each data.accountContacts as c (c.id)}
+								{#each data.accountContacts.filter((c) => c.userRole !== 'assistant') as c (c.id)}
 									<option value={c.id} selected={c.id === data.store.pointOfContactId}>{contactLabel(c)}</option>
 								{/each}
 							</select>
@@ -514,6 +532,43 @@
 						<p class="poc-hint">Defaults to the account owner. Used as the primary contact for this store.</p>
 					{:else}
 						<div class="ov-fields"><div class="full"><span>Point of contact</span><strong>{data.pointOfContact ? contactLabel(data.pointOfContact) : '—'}</strong></div></div>
+					{/if}
+				{:else if currentRec.id === 'assistants'}
+					<p class="poc-hint" style="margin-top:0">
+						Assistants see this store read-only, can use its chat and upload store files, and have full access to the cases assigned to them.
+					</p>
+					{#if form?.assistantError && !asstModal}<div class="alert alert-error" style="margin-bottom:10px">{form.assistantError}</div>{/if}
+					{#if form?.assistantSuccess}<div class="alert alert-success" style="margin-bottom:10px">{form.assistantSuccess}</div>{/if}
+					<ul class="asst-list">
+						{#each data.storeAssistants as a (a.contactId)}
+							<li>
+								<span><strong>{a.name}</strong> <em>{a.email}</em></span>
+								<div class="asst-row-actions">
+									<button type="button" class="btn btn-outline btn-sm" data-mutates on:click={() => { asstEdit = a; asstModal = 'edit'; }}>Edit</button>
+									<form method="POST" action="?/resend_assistant_invite" use:enhance={({ cancel }) => {
+										if (!confirm(`Send a new set-password email to ${a.email}?`)) cancel();
+									}}>
+										<input type="hidden" name="contactId" value={a.contactId} />
+										<button type="submit" class="btn btn-outline btn-sm" data-mutates title="Email a new set-password link">Resend invite</button>
+									</form>
+									<form method="POST" action="?/remove_store_assistant" use:enhance>
+										<input type="hidden" name="contactId" value={a.contactId} />
+										<button type="submit" class="btn btn-outline btn-sm" data-mutates>Remove</button>
+									</form>
+								</div>
+							</li>
+						{:else}
+							<li class="empty">No assistants on this store yet.</li>
+						{/each}
+					</ul>
+					{#if data.attachableAssistants.length}
+						<form method="POST" action="?/add_store_assistant" class="poc-form" use:enhance>
+							<select name="contactId" class="form-control poc-select" required>
+								<option value="" disabled selected>Add an existing assistant…</option>
+								{#each data.attachableAssistants as a (a.contactId)}<option value={a.contactId}>{a.name} · {a.email}</option>{/each}
+							</select>
+							<button type="submit" class="btn btn-outline btn-sm" data-mutates>Add</button>
+						</form>
 					{/if}
 				{:else if currentRec.id === 'spapi'}
 					<div class="ov-fields">
@@ -541,6 +596,60 @@
 					</div>
 				{/if}
 			</section>
+		</div>
+	</div>
+{/if}
+
+<!-- ════════════ Assistant add / edit popup ════════════ -->
+{#if asstModal}
+	<div class="modal-overlay open" on:click={() => (asstModal = null)} role="presentation">
+		<div class="modal-box md" on:click|stopPropagation role="dialog" aria-labelledby="asst-title">
+			<div class="modal-hdr">
+				<h3 id="asst-title">{asstModal === 'add' ? 'Add assistant' : 'Edit assistant'}</h3>
+				<button type="button" class="modal-x" on:click={() => (asstModal = null)} aria-label="Close">✕</button>
+			</div>
+			<div class="modal-body">
+				{#if form?.assistantError}<div class="alert alert-error" style="margin-bottom:14px">{form.assistantError}</div>{/if}
+				<form
+					method="POST"
+					action={asstModal === 'add' ? '?/invite_store_assistant' : '?/update_store_assistant'}
+					use:enhance={() => async ({ update, result }) => {
+						await update({ reset: false });
+						if (result.type === 'success') asstModal = null;
+					}}
+				>
+					{#if asstModal === 'edit' && asstEdit}<input type="hidden" name="contactId" value={asstEdit.contactId} />{/if}
+					<div class="form-grid">
+						<div class="form-group"><label for="as-first">First name</label>
+							<input id="as-first" name="firstName" class="form-control" autocomplete="off" value={asstEdit?.firstName ?? ''} /></div>
+						<div class="form-group"><label for="as-last">Last name *</label>
+							<input id="as-last" name="lastName" class="form-control" required autocomplete="off" value={asstEdit?.lastName ?? ''} /></div>
+						<div class="form-group"><label for="as-email">Email {asstModal === 'add' ? '*' : ''}</label>
+							{#if asstModal === 'add'}
+								<input id="as-email" name="email" type="email" class="form-control" required autocomplete="off" />
+							{:else}
+								<input id="as-email" class="form-control" value={asstEdit?.email ?? ''} disabled />
+							{/if}</div>
+						<div class="form-group"><label for="as-phone">Phone (optional)</label>
+							<input id="as-phone" name="phone" class="form-control" autocomplete="off" value={asstEdit?.phone ?? ''} /></div>
+						<div class="form-group"><label for="as-pw">{asstModal === 'add' ? 'Password (optional)' : 'New password (optional)'}</label>
+							<input id="as-pw" name="password" type="password" class="form-control" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" /></div>
+						<div class="form-group"><label for="as-pw2">Confirm password</label>
+							<input id="as-pw2" name="confirm" type="password" class="form-control" minlength="8" autocomplete="new-password" /></div>
+					</div>
+					<p class="poc-hint">
+						{#if asstModal === 'add'}
+							Set a password to share with them yourself, or leave it empty and they get an email to choose their own. A Salesforce Contact titled “Assistant” is created on the account.
+						{:else}
+							Leave the password empty to keep it unchanged. The email is their sign-in and can't be changed here.
+						{/if}
+					</p>
+					<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+						<button type="button" class="btn btn-outline btn-sm" on:click={() => (asstModal = null)}>Cancel</button>
+						<button type="submit" class="btn btn-primary btn-sm" data-mutates>{asstModal === 'add' ? 'Create & add to this store' : 'Save'}</button>
+					</div>
+				</form>
+			</div>
 		</div>
 	</div>
 {/if}
@@ -1081,4 +1190,12 @@
 	}
 	.mp-opt:hover { background: #fafbfc; }
 	.mp-opt input { accent-color: var(--orange); cursor: pointer; }
+	.asst-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+	.asst-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--grey-line); border-radius: 8px; font-size: 13px; }
+	.asst-list li em { font-style: normal; color: var(--grey-text); margin-left: 6px; }
+	.asst-list li.empty { color: var(--grey-text); justify-content: flex-start; }
+	.asst-row-actions { display: flex; gap: 6px; align-items: center; }
+	.asst-new { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--grey-line); display: grid; gap: 8px; }
+	.asst-new-title { font-weight: 600; font-size: 13px; color: var(--navy-dark); }
+	.asst-new-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 </style>

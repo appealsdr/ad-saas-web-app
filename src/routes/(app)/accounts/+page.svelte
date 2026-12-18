@@ -311,10 +311,16 @@
 							<label><span>Email *</span><input class="form-control" name="email" type="email" placeholder="email@example.com" required /></label>
 							<label><span>Phone</span><input class="form-control" name="phone" type="tel" placeholder="+1 (555) 000-0000" /></label>
 							<label class="full"><span>Title / Role</span><input class="form-control" name="title" placeholder="e.g. Operations Manager" /></label>
-							<label><span>Password *</span><PasswordInput id="ac-password" name="password" placeholder="At least 8 characters" required minlength={8} autocomplete="new-password" /></label>
-							<label><span>Confirm password *</span><PasswordInput id="ac-confirm" name="confirm" placeholder="Repeat password" required minlength={8} autocomplete="new-password" /></label>
+							<label class="full"><span>Access</span>
+								<select class="form-control" name="appRole">
+									<option value="member">Member — works on stores and all their cases</option>
+									<option value="assistant">Assistant — only the cases assigned to them (attach to stores afterwards)</option>
+								</select>
+							</label>
+							<label><span>Password (required for members; optional for assistants)</span><PasswordInput id="ac-password" name="password" placeholder="At least 8 characters" minlength={8} autocomplete="new-password" /></label>
+							<label><span>Confirm password *</span><PasswordInput id="ac-confirm" name="confirm" placeholder="Repeat password" minlength={8} autocomplete="new-password" /></label>
 						</div>
-						<p class="hint">Creates a member account — they can sign in and work on stores, but cannot add or remove contacts.</p>
+						<p class="hint">Members can sign in and work on stores but cannot add or remove contacts. Assistants see only the stores you attach them to and the cases assigned to them.</p>
 					</div>
 					<footer>
 						<button class="btn btn-outline btn-sm" type="button" on:click={closeMember}>Cancel</button>

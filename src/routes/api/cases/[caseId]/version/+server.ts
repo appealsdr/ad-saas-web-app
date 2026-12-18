@@ -2,6 +2,7 @@
  * Polled by the open case page: has the case, its messages or its required files
  * changed? Tenant rule: the Case's Store__c must be a store of the user's account.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { sql } from '$lib/server/db';
@@ -20,7 +21,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		? await sql<{ id: string }[]>`
 				SELECT s.id
 				FROM stores s JOIN users u ON u.id = ${locals.user.id}
-				WHERE s.sfdc_store_id = ${result.sfdcStoreId} AND s.account_id = u.account_id
+				WHERE s.sfdc_store_id = ${result.sfdcStoreId} AND s.account_id = u.account_id AND ${storeVisibleTo(locals.user.id)}
 				LIMIT 1
 			`
 		: [];

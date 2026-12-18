@@ -478,6 +478,7 @@
 			{:else}
 				<RichTextEditor
 					bind:value={input}
+					mentions={conversation?.mentionables ?? []}
 					placeholder={composerPlaceholder}
 					submitOnEnter
 					on:submit={sendFromKeyboard}
@@ -663,6 +664,7 @@
 	.conv-quote-author { font-weight: 700; flex-shrink: 0; }
 	.conv-quote-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.conv-body { font-size: 13px; line-height: 1.45; color: var(--navy-dark, #111d33); word-break: break-word; }
+	.conv-body :global(.mention), .conv-modal-text :global(.mention) { background: #e8eefb; color: var(--navy); border-radius: 4px; padding: 0 4px; font-weight: 600; }
 	.conv-body :global(ul), .conv-body :global(ol), .conv-modal-text :global(ul), .conv-modal-text :global(ol) { margin: 4px 0; padding-left: 22px; }
 
 	.conv-composer { flex-shrink: 0; border-top: 1px solid var(--grey-line, #e0e6ef); padding: 10px 16px 12px; }

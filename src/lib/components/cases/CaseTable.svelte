@@ -10,6 +10,8 @@
 	export let cases: IssueRow[] = [];
 	/** Columns to show, in the table's fixed order. Defaults to all. */
 	export let columns: readonly CaseColumnId[] = ALL_COLUMNS;
+	/** Extra trailing column: who each case is assigned to. */
+	export let showAssignee = false;
 	/** Case remembered from the split view; highlighted only. */
 	export let selectedId: string | null = null;
 	/** Rows ticked for export. null = no checkbox column. */
@@ -51,6 +53,7 @@
 				{#each shown as col (col.id)}
 					<th>{col.label}</th>
 				{/each}
+				{#if showAssignee}<th>Assigned to</th>{/if}
 			</tr>
 		</thead>
 		<tbody>
@@ -116,6 +119,7 @@
 							</td>
 						{/if}
 					{/each}
+					{#if showAssignee}<td>{c.assigneeName ?? '—'}</td>{/if}
 				</tr>
 			{/each}
 		</tbody>

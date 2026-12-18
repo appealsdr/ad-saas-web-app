@@ -10,6 +10,8 @@
 	export let placeholder = 'Write a message…';
 	/** When true, plain Enter fires the `submit` event instead of a newline (Shift+Enter still inserts one). */
 	export let submitOnEnter = false;
+	/** People that can be tagged (@). Empty hides the picker. */
+	export let mentions: { contactId: string; name: string }[] = [];
 
 	const dispatch = createEventDispatcher<{ submit: void }>();
 
@@ -34,7 +36,49 @@
 		if (url) exec('createLink', url);
 	}
 
+	// ── @mentions: a chip <span class="mention" data-contact=…>@Name</span> the server turns into a tag ──
+	let mentionOpen = false;
+	let savedRange: Range | null = null;
+
+	function saveRange() {
+		const sel = window.getSelection();
+		if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
+	}
+	function openMentions() {
+		if (!mentions.length) return;
+		saveRange();
+		mentionOpen = !mentionOpen;
+	}
+	function insertMention(m: { contactId: string; name: string }) {
+		editor.focus();
+		const sel = window.getSelection();
+		sel?.removeAllRanges();
+		const range = savedRange ?? (() => { const r = document.createRange(); r.selectNodeContents(editor); r.collapse(false); return r; })();
+		sel?.addRange(range);
+		const chip = document.createElement('span');
+		chip.className = 'mention';
+		chip.setAttribute('data-contact', m.contactId);
+		chip.contentEditable = 'false';
+		chip.textContent = '@' + m.name;
+		range.deleteContents();
+		range.insertNode(chip);
+		const space = document.createTextNode('\u00a0');
+		chip.after(space);
+		range.setStartAfter(space);
+		range.collapse(true);
+		sel?.removeAllRanges();
+		sel?.addRange(range);
+		mentionOpen = false;
+		sync();
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
+		if (mentions.length && e.key === '@') {
+			e.preventDefault();
+			openMentions();
+			return;
+		}
+		if (mentionOpen && e.key === 'Escape') mentionOpen = false;
 		if (submitOnEnter && e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			dispatch('submit');
@@ -55,6 +99,19 @@
 		<button type="button" title="Numbered list" on:click={() => exec('insertOrderedList')}>1. List</button>
 		<button type="button" title="Add link" on:click={addLink}>Link</button>
 		<button type="button" title="Clear formatting" on:click={() => exec('removeFormat')}>Clear</button>
+		{#if mentions.length}
+			<span class="rte-sep"></span>
+			<span class="rte-mention-wrap">
+				<button type="button" title="Tag someone" aria-haspopup="listbox" aria-expanded={mentionOpen} on:mousedown|preventDefault={openMentions}>@ Tag</button>
+				{#if mentionOpen}
+					<ul class="rte-mentions" role="listbox">
+						{#each mentions as m (m.contactId)}
+							<li><button type="button" role="option" aria-selected="false" on:mousedown|preventDefault={() => insertMention(m)}>{m.name}</button></li>
+						{/each}
+					</ul>
+				{/if}
+			</span>
+		{/if}
 	</div>
 	<div
 		class="rte-editor"
@@ -106,6 +163,10 @@
 	.rte-toolbar button:hover {
 		background: var(--grey-line);
 	}
+	.rte-mention-wrap { position: relative; }
+	.rte-mentions { position: absolute; z-index: 20; top: 100%; left: 0; margin: 4px 0 0; padding: 4px; list-style: none; min-width: 180px; max-height: 200px; overflow-y: auto; background: white; border: 1px solid var(--grey-line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+	.rte-mentions button { display: block; width: 100%; text-align: left; padding: 6px 8px; font-size: 12px; }
+	.rte-editor :global(.mention) { background: #e8eefb; color: var(--navy); border-radius: 4px; padding: 0 4px; font-weight: 600; }
 	.rte-sep {
 		width: 1px;
 		height: 16px;

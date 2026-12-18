@@ -25,6 +25,8 @@ import { adminOriginOk } from '$lib/server/admin/origin';
 import { env } from '$env/dynamic/private';
 import { dev } from '$app/environment';
 import { crossSiteFormBlocked } from '$lib/server/csrf';
+import { assistantRouteGuard } from '$lib/server/assistants/guard';
+import { parseUserRole } from '$lib/server/auth/roles';
 
 /** Paths that are governed by PLATFORM STAFF auth (separate cookie/session) instead of customer auth. */
 function isAdminPath(pathname: string): boolean {
@@ -138,6 +140,7 @@ const handleCustomer: Handle = async ({ event, resolve }) => {
 				avatarUrl: session.avatarUrl ?? undefined,
 				sfdcContactId: session.sfdcContactId ?? undefined,
 				sfdcAccountId: session.sfdcAccountId ?? undefined,
+				role: parseUserRole(session.role),
 				createdAt: new Date().toISOString()
 			};
 			event.locals.accountId = session.accountId;
@@ -147,6 +150,13 @@ const handleCustomer: Handle = async ({ event, resolve }) => {
 			if (session.readOnly) {
 				const blocked = readOnlyBlock(event);
 				if (blocked) return blocked;
+			}
+			if (session.role === 'assistant') {
+				const verdict = assistantRouteGuard(event.url.pathname, event.request.method, event.url.search);
+				if (!verdict.allow) {
+					if (verdict.redirectTo) return new Response(null, { status: 303, headers: { location: verdict.redirectTo } });
+					return json({ message: 'Assistants cannot do this.' }, { status: 403 });
+				}
 			}
 		} else {
 			// Token didn't match a live session — clear the bad cookie.

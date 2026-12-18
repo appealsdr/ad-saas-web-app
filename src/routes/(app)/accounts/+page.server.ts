@@ -34,6 +34,7 @@ import { loadAccountCustomPlan } from '$lib/server/custom_billing';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
+	inviteAssistant,
 	syncTeamUserToSalesforce,
 	ensureOwnerAccountContact
 } from '$lib/server/account/contacts';
@@ -642,18 +643,38 @@ export const actions: Actions = {
 		const title     = String(data.get('title')     ?? '').trim();
 		const password  = String(data.get('password')  ?? '');
 		const confirm   = String(data.get('confirm')   ?? '');
+		const appRole   = String(data.get('appRole')   ?? '') === 'assistant' ? 'assistant' : 'member';
 
-		if (!lastName || !email || !password) {
-			return fail(400, { contactError: 'Last name, email, and password are required.' });
+		if (!lastName || !email || (appRole === 'member' && !password)) {
+			return fail(400, { contactError: appRole === 'member' ? 'Last name, email, and password are required.' : 'Last name and email are required.' });
 		}
 		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
 			return fail(400, { contactError: 'Please enter a valid email address.' });
 		}
-		if (password.length < 8) {
+		if ((password || appRole === 'member') && password.length < 8) {
 			return fail(400, { contactError: 'Password must be at least 8 characters.' });
 		}
 		if (password !== confirm) {
 			return fail(400, { contactError: 'Passwords do not match.' });
+		}
+
+		if (appRole === 'assistant') {
+			const invited = await inviteAssistant({
+				accountId: actor.account_id,
+				actorUserId: locals.user.id,
+				sfdcAccountId: actor.sfdc_account_id,
+				firstName, lastName, email, phone,
+				password: password || undefined,
+				origin: new URL(request.url).origin
+			});
+			if (!invited.ok) return fail(invited.status, { contactError: invited.error });
+			return {
+				contactSuccess: invited.passwordSet
+					? `${lastName} added as an assistant with the password you set. Attach them to a store to give them cases.`
+					: invited.emailed
+						? `${lastName} added as an assistant. They received an email to set their password. Attach them to a store to give them cases.`
+						: `${lastName} added as an assistant, but the invitation email could not be sent. Attach them to a store, then use "Resend invitation" there.`
+			};
 		}
 
 		const created = await createAccountTeamUser({
@@ -665,6 +686,7 @@ export const actions: Actions = {
 			phone,
 			title,
 			password,
+			role: appRole,
 			sfdcAccountId: actor.sfdc_account_id
 		});
 		if (!created.ok) {

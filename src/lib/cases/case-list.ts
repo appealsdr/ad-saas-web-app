@@ -12,6 +12,10 @@ import { STATUS_GROUPS, caseStatusGroup, isStatusGroup, type CaseStatusFields, t
 export interface IssueRow extends CaseSummaryWithStore {
 	localStoreId: string | null;
 	storeName: string | null;
+	/** Who the case is assigned to (explicit assignment, else the store's point of contact). */
+	assigneeContactId?: string | null;
+	assigneeUserId?: string | null;
+	assigneeName?: string | null;
 	/** Outstanding documents / onboarding info; undefined for closed cases. */
 	steps?: CaseSteps;
 }
@@ -55,6 +59,29 @@ export function filterIssues<T extends SearchableCase>(issues: T[], filter: Issu
 	});
 }
 
+// ─── Assignee ───────────────────────────────────────────────────────────
+
+/** `all`, `me`, `others` (assigned to someone other than me) or a contact id. */
+export type AssigneeFilter = string;
+
+export function filterByAssignee<T extends Pick<IssueRow, 'assigneeContactId'>>(
+	issues: T[],
+	filter: AssigneeFilter,
+	myContactId: string | null
+): T[] {
+	if (!filter || filter === 'all') return issues;
+	if (filter === 'me') return issues.filter((c) => !!myContactId && c.assigneeContactId === myContactId);
+	if (filter === 'others') return issues.filter((c) => !!c.assigneeContactId && c.assigneeContactId !== myContactId);
+	return issues.filter((c) => c.assigneeContactId === filter);
+}
+
+/** People cases are assigned to, for the filter dropdown. */
+export function assigneeOptions(issues: Pick<IssueRow, 'assigneeContactId' | 'assigneeName'>[]): { id: string; name: string }[] {
+	const seen = new Map<string, string>();
+	for (const c of issues) if (c.assigneeContactId && c.assigneeName) seen.set(c.assigneeContactId, c.assigneeName);
+	return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // ─── Presentation ───────────────────────────────────────────────────────
 
 export function fmtDateShort(iso: string | null | undefined): string {
@@ -80,17 +107,20 @@ export interface CaseListState {
 	/** Unsaved filter changes on top of the view (already normalised). */
 	draft?: CaseViewDraft;
 	query: string;
+	/** Assignee filter (`me`, `others`, a contact id); omitted when everyone. */
+	assignee?: string;
 	/** Selected case: a path segment in split view, `?case=` (remembered only) in table view. */
 	caseId?: string | null;
 }
 
-export function caseListHref({ view, viewId, draft, query, caseId }: CaseListState): string {
+export function caseListHref({ view, viewId, draft, query, caseId, assignee }: CaseListState): string {
 	const params = new URLSearchParams({ view });
 	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
 	if (draft?.statuses) params.set('status', draft.statuses.join(','));
 	if (draft?.recordTypes) params.set('types', draft.recordTypes.join('|'));
 	if (draft?.sfStatuses) params.set('sfstatus', draft.sfStatuses.join('|'));
 	if (query !== '') params.set('q', query);
+	if (assignee && assignee !== 'all') params.set('as', assignee);
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
 		return `/issues?${params}`;

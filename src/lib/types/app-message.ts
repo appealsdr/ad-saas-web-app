@@ -66,4 +66,6 @@ export interface ConversationData {
 	messages: AppMessage[];
 	error: string | null;
 	currentContactId: string | null;
+	/** People who can be tagged (@) in this conversation (store team); empty/absent hides the picker. */
+	mentionables?: { contactId: string; name: string }[];
 }

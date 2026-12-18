@@ -30,6 +30,8 @@
 		reconcileSelection,
 		resolveViewMode,
 		writeStoredView,
+		assigneeOptions,
+		filterByAssignee,
 		type CaseViewMode,
 		type IssueRow
 	} from '$lib/cases/case-list';
@@ -90,6 +92,8 @@
 	$: urlView = parseViewMode(params.get('view'));
 	$: view = resolveViewMode({ urlView, stored, hasCaseRoute: !!routeCaseId, viewLayout: activeView.layout });
 	$: urlQuery = params.get('q') ?? '';
+	$: assignee = params.get('as') ?? 'all';
+	$: myContactId = data.myContactId ?? null;
 	// Without `view` in the URL the choice depends on localStorage: wait for the browser.
 	$: ready = mounted || urlView !== null;
 
@@ -125,7 +129,14 @@
 	}
 
 	// ── Derived list ──
-	$: visible = applyFilters(issues, filters, query);
+	$: visible = filterByAssignee(applyFilters(issues, filters, query), assignee, myContactId);
+	$: assigneePeople = assigneeOptions(issues);
+	$: assigneeCounts = {
+		me: filterByAssignee(issues, 'me', myContactId).length,
+		others: filterByAssignee(issues, 'others', myContactId).length
+	};
+	// Worth showing once the team has more than one person (never for an assistant: they see only their own).
+	$: showAssignee = !data.isAssistant && assigneePeople.length > 0;
 	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
 	$: statusCounts = countByStatusGroup(issues, filters, query);
 	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
@@ -137,14 +148,14 @@
 	$: rememberedCaseId = view === 'split' ? activeCaseId : params.get('case');
 	$: detailLoading = !!pendingCaseId && pendingCaseId !== routeCaseId;
 	$: splitHref = (caseId: string) =>
-		caseListHref({ view: 'split', viewId: activeView.id, draft, query, caseId });
+		caseListHref({ view: 'split', viewId: activeView.id, draft, query, caseId, assignee });
 
 	/** Navigate in place, keeping view, unsaved filters, search and remembered case unless overridden. */
 	function go(over: Partial<Parameters<typeof caseListHref>[0]> = {}) {
 		clearTimeout(searchTimer);
 		committedQuery = query;
 		return goto(
-			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, ...over }),
+			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, assignee, ...over }),
 			IN_PLACE
 		);
 	}
@@ -166,6 +177,7 @@
 	const onToggleStatus = (g: StatusGroup) => withDraft({ statuses: toggleStatus(activeView, filters, g) });
 	const onClearStatus = () => withDraft({ statuses: activeView.statuses });
 	const onServices = (types: string[]) => withDraft({ recordTypes: types });
+	const onAssignee = (value: string) => go({ assignee: value });
 	const onExactStatuses = (sfStatuses: string[]) => withDraft({ sfStatuses: normalizeExactStatuses(sfStatuses) });
 
 	// ── Saved views: create / update / delete ──
@@ -311,7 +323,12 @@
 		onClearStatus,
 		onServices,
 		onExactStatuses,
-		onExport: openExport
+		onExport: openExport,
+		assignee,
+		assigneePeople,
+		assigneeCounts,
+		showAssignee,
+		onAssignee
 	};
 
 	// ── Keep the URL explicit and consistent with the route ──
@@ -321,7 +338,7 @@
 		if (!explicit) stored = readStoredView(storage);
 		const next = resolveViewMode({ urlView: explicit, stored, hasCaseRoute: !!caseId, viewLayout: activeView.layout });
 		goto(
-			caseListHref({ view: next, viewId: activeView.id, draft, query, caseId: caseId ?? params.get('case') }),
+			caseListHref({ view: next, viewId: activeView.id, draft, query, caseId: caseId ?? params.get('case'), assignee }),
 			REPLACE
 		);
 	}
@@ -360,7 +377,7 @@
 				routeCaseId
 			);
 			if (routeCaseId && next !== routeCaseId) {
-				goto(caseListHref({ view, viewId: activeView.id, draft, query, caseId: next }), REPLACE);
+				goto(caseListHref({ view, viewId: activeView.id, draft, query, caseId: next, assignee }), REPLACE);
 				nowSelected = visible.find((c) => c.Id === next)?.CaseNumber ?? null;
 				selectionCleared = !next;
 			} else if (!routeCaseId && next && !narrow) {
@@ -438,6 +455,7 @@
 			<CaseTable
 				cases={visible}
 				columns={activeView.columns}
+				showAssignee={assigneePeople.length > 0}
 				selectedId={params.get('case')}
 				{checked}
 				{onCheck}

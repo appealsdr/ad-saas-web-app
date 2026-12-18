@@ -11,6 +11,7 @@
  * sends unauthenticated users to /login?next=/cases/<id>, then back here
  * after sign-in to finish the redirect.
  */
+import { storeVisibleTo } from '$lib/server/assistants/access';
 import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
@@ -47,6 +48,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		FROM stores s JOIN users u ON u.id = ${locals.user.id}
 		WHERE s.sfdc_store_id = ${lookup.sfdcStoreId}
 		  AND s.account_id = u.account_id
+		  AND ${storeVisibleTo(locals.user.id)}
 		LIMIT 1
 	`;
 	const store = stores[0];

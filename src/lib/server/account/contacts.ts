@@ -5,6 +5,9 @@ import { sql } from '$lib/server/db';
 import { hashPassword } from '$lib/server/auth/password';
 import { createSalesforceContactForAccount, splitFullName } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
+import { randomBytes, createHash } from 'node:crypto';
+import { generateTempPassword } from '$lib/server/auth/temp_password';
+import { sendWelcomeSetupLinkEmail } from '$lib/server/salesforce/email';
 
 interface OwnerRow {
 	id: string;
@@ -93,6 +96,8 @@ export interface CreateTeamUserInput {
 	title: string;
 	password: string;
 	sfdcAccountId: string | null;
+	/** App role of the new user; assistants work only on assigned cases. Default: member. */
+	role?: 'member' | 'assistant';
 }
 
 export type CreateTeamUserResult =
@@ -124,7 +129,7 @@ export async function createAccountTeamUser(
 					sfdc_account_id, is_active
 				)
 				VALUES (
-					${email}, ${displayName}, ${passwordHash}, ${input.accountId}, 'member',
+					${email}, ${displayName}, ${passwordHash}, ${input.accountId}, ${input.role ?? 'member'},
 					${input.sfdcAccountId}, true
 				)
 				RETURNING id
@@ -214,4 +219,94 @@ export async function syncTeamUserToSalesforce(args: {
 			context: { userId: args.userId, contactId: args.contactId, sfdcContactId: sf.sfdcContactId }
 		});
 	}
+}
+
+
+export interface InviteAssistantInput {
+	accountId: string;
+	actorUserId: string;
+	sfdcAccountId: string | null;
+	firstName: string;
+	lastName: string;
+	email: string;
+	phone?: string;
+	/** Optional password chosen by the creator (shared with the assistant themselves). Without it the assistant gets an email link. */
+	password?: string;
+	/** Public origin used for the set-password link in the invitation email. */
+	origin: string;
+}
+
+export type InviteAssistantResult =
+	| { ok: true; contactId: string; userId: string; emailed: boolean; passwordSet?: boolean }
+	| { ok: false; error: string; status: number };
+
+/**
+ * Create an assistant: app user (role assistant) + account contact + Salesforce Contact (best effort,
+ * Title "Assistant"), then email a one-time set-password link — nobody ever sees a password.
+ * Attaching them to a store is a separate step (assistants/access addStoreAssistant).
+ */
+export async function inviteAssistant(input: InviteAssistantInput): Promise<InviteAssistantResult> {
+	const email = input.email.trim().toLowerCase();
+	if (!input.lastName.trim()) return { ok: false, status: 400, error: 'Last name is required.' };
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+	if (input.password && input.password.length < 8) return { ok: false, status: 400, error: 'Password must be at least 8 characters.' };
+
+	const created = await createAccountTeamUser({
+		accountId: input.accountId,
+		createdByUserId: input.actorUserId,
+		firstName: input.firstName.trim(),
+		lastName: input.lastName.trim(),
+		email,
+		phone: input.phone?.trim() ?? '',
+		title: 'Assistant',
+		password: input.password || generateTempPassword() + generateTempPassword(), // without a chosen password: never shown, the invite link sets the real one
+		sfdcAccountId: input.sfdcAccountId,
+		role: 'assistant'
+	});
+	if (!created.ok) return { ok: false, status: created.status ?? 500, error: created.error };
+
+	if (input.sfdcAccountId) {
+		await syncTeamUserToSalesforce({
+			accountId: input.accountId,
+			userId: created.userId,
+			contactId: created.contactId,
+			sfdcAccountId: input.sfdcAccountId,
+			firstName: input.firstName.trim(),
+			lastName: input.lastName.trim(),
+			email,
+			phone: input.phone?.trim() ?? '',
+			title: 'Assistant',
+			actorUserId: input.actorUserId
+		});
+	}
+
+	if (input.password) return { ok: true, contactId: created.contactId, userId: created.userId, emailed: false, passwordSet: true };
+	const emailed = await sendAssistantSetupLink({
+		userId: created.userId,
+		email,
+		origin: input.origin,
+		actorUserId: input.actorUserId,
+		accountId: input.accountId
+	});
+	return { ok: true, contactId: created.contactId, userId: created.userId, emailed };
+}
+
+
+/** Create a one-time set-password link (7 days) and email it. Returns whether the email went out. */
+export async function sendAssistantSetupLink(args: {
+	userId: string;
+	email: string;
+	origin: string;
+	actorUserId: string;
+	accountId: string;
+}): Promise<boolean> {
+	const rawToken = randomBytes(32).toString('hex');
+	await sql`
+		INSERT INTO password_reset_tokens (user_id, email, token_hash, expires_at)
+		VALUES (${args.userId}, ${args.email}, ${createHash('sha256').update(rawToken).digest('hex')}, now() + interval '7 days')
+	`;
+	return sendWelcomeSetupLinkEmail(args.email, `${args.origin.replace(/\/$/, '')}/reset-password?token=${rawToken}`, {
+		userId: args.actorUserId,
+		accountId: args.accountId
+	}).catch(() => false);
 }

@@ -13,12 +13,21 @@ const OPTIONS: sanitizeHtml.IOptions = {
 		'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's',
 		'ul', 'ol', 'li', 'a', 'blockquote', 'h3', 'h4', 'span'
 	],
-	allowedAttributes: { a: ['href', 'target', 'rel'] },
+	// A tagged person is <span class="mention" data-contact="<account_contacts uuid>">@Name</span>.
+	allowedAttributes: { a: ['href', 'target', 'rel'], span: ['class', 'data-contact'] },
+	allowedClasses: { span: ['mention'] },
 	allowedSchemes: ['http', 'https', 'mailto'],
 	transformTags: {
 		a: sanitizeHtml.simpleTransform('a', { target: '_blank', rel: 'noopener noreferrer' })
 	}
 };
+
+const MENTION_RE = /<span[^>]*\bdata-contact="([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gi;
+
+/** Contact ids tagged (@) in an already sanitized message body. */
+export function extractMentionedContactIds(sanitizedHtml: string): string[] {
+	return [...new Set([...sanitizedHtml.matchAll(MENTION_RE)].map((m) => m[1].toLowerCase()))];
+}
 
 /** Sanitize rich-text HTML down to the allowlist above. */
 export function sanitizeMessageHtml(html: string | null | undefined): string {

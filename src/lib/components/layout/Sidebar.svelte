@@ -18,7 +18,12 @@
 	];
 
 	// Messages is opt-in per account (AD-1968); account/store message panels are unaffected.
-	$: navItems = allNavItems.filter((i) => i.href !== '/messages' || $page.data.messagesEnabled);
+	// Assistants only work on stores (read-only) and their assigned cases.
+	const ASSISTANT_NAV = new Set(['/stores', '/issues', '/help']);
+	$: isAssistant = $page.data.user?.role === 'assistant';
+	$: navItems = allNavItems
+		.filter((i) => i.href !== '/messages' || $page.data.messagesEnabled)
+		.filter((i) => !isAssistant || ASSISTANT_NAV.has(i.href));
 
 	$: currentPath = $page.url.pathname;
 

@@ -43,6 +43,18 @@ import {
 	markConversationRead
 } from '$lib/server/messages/conversation';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
+import {
+	addStoreAssistant,
+	caseIdsAssignedToUser,
+	getCaseAssignees,
+	listAttachableAssistants,
+	listStoreAssistants,
+	removeStoreAssistant,
+	storeVisibleTo
+} from '$lib/server/assistants/access';
+import { updateSalesforceContact } from '$lib/server/salesforce/records';
+import { hashPassword } from '$lib/server/auth/password';
+import { inviteAssistant, sendAssistantSetupLink } from '$lib/server/account/contacts';
 import { ensureOwnerAccountContact, getDefaultStorePointOfContactId } from '$lib/server/account/contacts';
 import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -103,7 +115,7 @@ async function loadStore(storeId: string, userId: string): Promise<StoreRow | nu
 	const rows = await sql<StoreRow[]>`
 		SELECT s.*
 		FROM stores s JOIN users u ON u.id = ${userId}
-		WHERE s.id = ${storeId} AND s.account_id = u.account_id
+		WHERE s.id = ${storeId} AND s.account_id = u.account_id AND ${storeVisibleTo(userId)}
 		LIMIT 1
 	`;
 	return rows[0] ?? null;
@@ -177,8 +189,10 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	]);
 
 	const ctx = { userId: locals.user.id, accountId: store.account_id };
+	// Assistants get a read-only store: no account-wide contacts, no billing, only their own cases.
+	const viewerIsAssistant = actor?.role === 'assistant';
 
-	const marketplaceOptions = await getStoreMarketplaceOptions();
+	const marketplaceOptions = viewerIsAssistant ? [] : await getStoreMarketplaceOptions();
 
 	const [metrics, accountRow, subscriptionRow] = await Promise.all([
 		store.sfdc_store_id
@@ -213,13 +227,28 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const casesResult = store.sfdc_store_id
 		? await listCasesForStore(store.sfdc_store_id, ctx)
 		: null;
-	const cases = casesResult && casesResult.ok ? casesResult.cases : [];
+	let cases = casesResult && casesResult.ok ? casesResult.cases : [];
+	if (viewerIsAssistant) {
+		const mine = await caseIdsAssignedToUser(locals.user.id, cases.map((c) => c.Id));
+		cases = cases.filter((c) => mine.has(c.Id));
+	}
+	const assignees = await getCaseAssignees(cases.map((c) => ({ caseId: c.Id, storeId: store.id })));
 	const casesError = casesResult && !casesResult.ok ? casesResult.error : null;
 	// Outstanding steps (documents + onboarding info) for the cases still open.
 	const stepsByCase = await getCaseSteps(
 		cases.filter((c) => !isClosedCase(c)).map((c) => c.Id)
 	);
-	const casesWithSteps = cases.map((c) => ({ ...c, steps: stepsByCase.get(c.Id) }));
+	const casesWithSteps = cases.map((c) => ({
+		...c,
+		steps: stepsByCase.get(c.Id),
+		assigneeContactId: assignees.get(c.Id)?.contactId ?? null,
+		assigneeName: assignees.get(c.Id)?.name ?? null,
+		assigneeIsDefault: assignees.get(c.Id)?.isDefault ?? false
+	}));
+	const canManageStoreAssistants = canManageAccountContacts(actor?.role);
+	const [storeAssistants, attachableAssistants] = canManageStoreAssistants
+		? await Promise.all([listStoreAssistants(store.id), listAttachableAssistants(store.account_id, store.id)])
+		: [[], []];
 
 	// Required_File__c (store-level) + local upload mirror.
 	const [filesResult, uploads] = await Promise.all([
@@ -326,7 +355,10 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 					title: pointOfContact.title ?? undefined
 				}
 			: null,
-		accountContacts: accountContacts.map((c) => ({
+		viewerIsAssistant,
+		storeAssistants: storeAssistants.map((a) => ({ contactId: a.contactId, name: a.name, firstName: a.firstName, lastName: a.lastName, phone: a.phone, email: a.email })),
+		attachableAssistants: attachableAssistants.map((a) => ({ contactId: a.contactId, name: a.name, email: a.email })),
+		accountContacts: (viewerIsAssistant ? [] : accountContacts).map((c) => ({
 			id: c.id,
 			firstName: c.first_name ?? undefined,
 			lastName: c.last_name,
@@ -336,7 +368,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			isPointOfContact: c.is_point_of_contact,
 			userRole: c.user_role ?? undefined
 		})),
-		userRole: (actor?.role ?? 'member') as 'owner' | 'admin' | 'member',
+		userRole: (actor?.role ?? 'member') as 'owner' | 'admin' | 'member' | 'assistant',
 		canManageContacts: canManageAccountContacts(actor?.role),
 		marketplaceOptions,
 		metrics,
@@ -348,7 +380,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		filesError,
 		cases: casesWithSteps,
 		casesError,
-		...(await storeBilling(store.account_id, store.id))
+		...(viewerIsAssistant
+			? { billingError: null as string | null, contracts: [], storePayments: [] }
+			: await storeBilling(store.account_id, store.id))
 	};
 };
 
@@ -535,11 +569,12 @@ export const actions: Actions = {
 		if (!contactId) return fail(400, { pocError: 'Select a contact.' });
 
 		const [contact] = await sql<{ id: string }[]>`
-			SELECT id FROM account_contacts
-			WHERE id = ${contactId} AND account_id = ${store.account_id}
+			SELECT ac.id FROM account_contacts ac LEFT JOIN users u ON u.id = ac.user_id
+			WHERE ac.id = ${contactId} AND ac.account_id = ${store.account_id}
+			  AND COALESCE(u.role, 'member') <> 'assistant'
 			LIMIT 1
 		`;
-		if (!contact) return fail(404, { pocError: 'Contact not found on this account.' });
+		if (!contact) return fail(404, { pocError: 'Contact not found on this account (assistants cannot be the point of contact).' });
 
 		await sql`
 			UPDATE stores SET point_of_contact_id = ${contactId}
@@ -547,6 +582,146 @@ export const actions: Actions = {
 		`;
 
 		return { pocSuccess: 'Store point of contact updated.' };
+	},
+
+	/** Attach an existing assistant of the account to this store. Owners / admins only. */
+	add_store_assistant: async ({ request, params, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const store = await loadStore(params.id, locals.user.id);
+		if (!store) throw error(404, 'Store not found.');
+		const [actor] = await sql<{ role: string }[]>`SELECT role FROM users WHERE id = ${locals.user.id} LIMIT 1`;
+		if (!canManageAccountContacts(actor?.role)) {
+			return fail(403, { assistantError: 'Only account owners and admins can manage store assistants.' });
+		}
+		const contactId = String((await request.formData()).get('contactId') ?? '').trim();
+		if (!contactId) return fail(400, { assistantError: 'Choose an assistant.' });
+		const res = await addStoreAssistant({ storeId: store.id, accountId: store.account_id, contactId, actorUserId: locals.user.id });
+		if (!res.ok) return fail(res.status, { assistantError: res.error });
+		return { assistantSuccess: 'Assistant added to this store.' };
+	},
+
+	/** Create a brand-new assistant (app login + Salesforce Contact) and attach it to this store. */
+	invite_store_assistant: async ({ request, params, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const store = await loadStore(params.id, locals.user.id);
+		if (!store) throw error(404, 'Store not found.');
+		const [actor] = await sql<{ role: string; sfdc_account_id: string | null }[]>`
+			SELECT u.role, COALESCE(u.sfdc_account_id, a.sfdc_account_id) AS sfdc_account_id
+			FROM users u LEFT JOIN accounts a ON a.id = u.account_id WHERE u.id = ${locals.user.id} LIMIT 1
+		`;
+		if (!canManageAccountContacts(actor?.role)) {
+			return fail(403, { assistantError: 'Only account owners and admins can manage store assistants.' });
+		}
+		const data = await request.formData();
+		const pw = String(data.get('password') ?? '');
+		if (pw && pw !== String(data.get('confirm') ?? '')) return fail(400, { assistantError: 'Passwords do not match.' });
+		const invited = await inviteAssistant({
+			accountId: store.account_id,
+			actorUserId: locals.user.id,
+			sfdcAccountId: actor.sfdc_account_id,
+			firstName: String(data.get('firstName') ?? ''),
+			lastName: String(data.get('lastName') ?? ''),
+			email: String(data.get('email') ?? ''),
+			phone: String(data.get('phone') ?? ''),
+			password: String(data.get('password') ?? '') || undefined,
+			origin: new URL(request.url).origin
+		});
+		if (!invited.ok) return fail(invited.status, { assistantError: invited.error });
+		const res = await addStoreAssistant({ storeId: store.id, accountId: store.account_id, contactId: invited.contactId, actorUserId: locals.user.id });
+		if (!res.ok) return fail(res.status, { assistantError: res.error });
+		return {
+			assistantSuccess: invited.passwordSet
+				? 'Assistant created with the password you set. Share it with them — they can sign in right away.'
+				: invited.emailed
+				? 'Assistant created. They received an email to set their password.'
+				: 'Assistant created, but the invitation email could not be sent. Use "Forgot password" on the sign-in page to set a password.'
+		};
+	},
+
+	/** Edit an assistant's name and phone (email is their sign-in, so it is not editable here). */
+	update_store_assistant: async ({ request, params, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const store = await loadStore(params.id, locals.user.id);
+		if (!store) throw error(404, 'Store not found.');
+		const [actor] = await sql<{ role: string }[]>`SELECT role FROM users WHERE id = ${locals.user.id} LIMIT 1`;
+		if (!canManageAccountContacts(actor?.role)) {
+			return fail(403, { assistantError: 'Only account owners and admins can manage store assistants.' });
+		}
+		const data = await request.formData();
+		const contactId = String(data.get('contactId') ?? '').trim();
+		const firstName = String(data.get('firstName') ?? '').trim();
+		const lastName = String(data.get('lastName') ?? '').trim();
+		const phone = String(data.get('phone') ?? '').trim();
+		const password = String(data.get('password') ?? '');
+		if (!contactId || !lastName) return fail(400, { assistantError: 'Last name is required.' });
+		if (password && password.length < 8) return fail(400, { assistantError: 'Password must be at least 8 characters.' });
+		if (password && password !== String(data.get('confirm') ?? '')) return fail(400, { assistantError: 'Passwords do not match.' });
+		const [row] = await sql<{ user_id: string | null; sfdc_contact_id: string | null }[]>`
+			UPDATE account_contacts ac SET first_name = ${firstName || null}, last_name = ${lastName}, phone = ${phone || null}
+			WHERE ac.id = ${contactId} AND ac.account_id = ${store.account_id}
+			  AND EXISTS (SELECT 1 FROM store_assistants sa WHERE sa.store_id = ${store.id} AND sa.contact_id = ac.id)
+			RETURNING ac.user_id, ac.sfdc_contact_id
+		`;
+		if (!row) return fail(404, { assistantError: 'Assistant not found on this store.' });
+		// Mirror to the Salesforce Contact (best effort: a failure is logged and does not undo the local edit).
+		if (row.sfdc_contact_id) {
+			await updateSalesforceContact(
+				row.sfdc_contact_id,
+				{ FirstName: firstName || null, LastName: lastName, Phone: phone || null },
+				{ userId: locals.user.id, accountId: store.account_id }
+			);
+		}
+		if (row.user_id) {
+			await sql`UPDATE users SET display_name = ${[firstName, lastName].filter(Boolean).join(' ')} WHERE id = ${row.user_id}`;
+		}
+		if (password && row.user_id) {
+			await sql`UPDATE users SET password_hash = ${await hashPassword(password)} WHERE id = ${row.user_id}`;
+			return { assistantSuccess: 'Assistant updated and password changed. Share the new password with them.' };
+		}
+		return { assistantSuccess: 'Assistant updated.' };
+	},
+
+	/** Send the set-password email again (new 7-day link). */
+	resend_assistant_invite: async ({ request, params, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const store = await loadStore(params.id, locals.user.id);
+		if (!store) throw error(404, 'Store not found.');
+		const [actor] = await sql<{ role: string }[]>`SELECT role FROM users WHERE id = ${locals.user.id} LIMIT 1`;
+		if (!canManageAccountContacts(actor?.role)) {
+			return fail(403, { assistantError: 'Only account owners and admins can manage store assistants.' });
+		}
+		const contactId = String((await request.formData()).get('contactId') ?? '').trim();
+		const [c] = await sql<{ user_id: string | null; email: string }[]>`
+			SELECT ac.user_id, ac.email FROM account_contacts ac
+			JOIN store_assistants sa ON sa.contact_id = ac.id AND sa.store_id = ${store.id}
+			WHERE ac.id = ${contactId} AND ac.account_id = ${store.account_id} LIMIT 1
+		`;
+		if (!c?.user_id) return fail(404, { assistantError: 'Assistant not found on this store.' });
+		const ok = await sendAssistantSetupLink({
+			userId: c.user_id,
+			email: c.email,
+			origin: new URL(request.url).origin,
+			actorUserId: locals.user.id,
+			accountId: store.account_id
+		});
+		return ok
+			? { assistantSuccess: `Invitation sent to ${c.email}.` }
+			: fail(502, { assistantError: 'The invitation email could not be sent (Salesforce email failed). It is recorded in the error log.' });
+	},
+
+	/** Detach an assistant; their cases on this store go back to the store point of contact. */
+	remove_store_assistant: async ({ request, params, locals }) => {
+		if (!locals.user) throw redirect(303, '/login');
+		const store = await loadStore(params.id, locals.user.id);
+		if (!store) throw error(404, 'Store not found.');
+		const [actor] = await sql<{ role: string }[]>`SELECT role FROM users WHERE id = ${locals.user.id} LIMIT 1`;
+		if (!canManageAccountContacts(actor?.role)) {
+			return fail(403, { assistantError: 'Only account owners and admins can manage store assistants.' });
+		}
+		const contactId = String((await request.formData()).get('contactId') ?? '').trim();
+		if (!contactId) return fail(400, { assistantError: 'Missing assistant.' });
+		await removeStoreAssistant(store.id, contactId);
+		return { assistantSuccess: 'Assistant removed. Their cases on this store were returned to the point of contact.' };
 	},
 
 	/**

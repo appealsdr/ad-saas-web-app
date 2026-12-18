@@ -16,7 +16,7 @@ import type { PageServerLoad } from './$types';
  * those params and forward (303, preserving the query string) to the callback
  * so the connection completes regardless of which URI Amazon redirected to.
  */
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
 	const p = url.searchParams;
 	const looksLikeSpapiCallback =
 		p.has('spapi_oauth_code') ||
@@ -28,5 +28,5 @@ export const load: PageServerLoad = async ({ url }) => {
 		throw redirect(303, `/auth/spapi/callback${url.search}`);
 	}
 
-	throw redirect(303, '/dashboard');
+	throw redirect(303, locals.user?.role === 'assistant' ? '/issues' : '/dashboard');
 };
