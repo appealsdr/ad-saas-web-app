@@ -30,14 +30,19 @@
 			{#if assignee?.contactId === viewerContactId}<span class="assign-tag">you</span>{/if}
 			{#if assignee?.isDefault}<span class="assign-tag muted" title="Not assigned explicitly: the store's point of contact">default</span>{/if}
 		</strong>
-		<button type="button" class="btn btn-outline btn-sm" on:click={() => (open = !open)}>
-			{open ? 'Close' : 'Reassign'}
-		</button>
+		<button type="button" class="btn btn-outline btn-sm" on:click={() => (open = true)}>Reassign</button>
 	</div>
 
 	{#if successMessage && !open}<div class="alert alert-success assign-msg" role="status">{successMessage}</div>{/if}
 
 	{#if open}
+		<div class="modal-overlay" on:click={() => (open = false)} role="presentation">
+		<div class="modal-box" on:click|stopPropagation role="dialog" aria-modal="true" aria-labelledby="assign-title">
+			<div class="modal-hdr">
+				<h3 id="assign-title">Reassign case</h3>
+				<button type="button" class="modal-x" on:click={() => (open = false)} aria-label="Close">✕</button>
+			</div>
+			<div class="modal-body">
 		<form
 			method="POST"
 			action="?/assign_case"
@@ -70,8 +75,11 @@
 					<input class="form-control" name="firstName" placeholder="First name" autocomplete="off" />
 					<input class="form-control" name="lastName" placeholder="Last name *" required autocomplete="off" />
 					<input class="form-control" name="email" type="email" placeholder="Email *" required autocomplete="off" />
+					<input class="form-control" name="phone" placeholder="Phone (optional)" autocomplete="off" />
+					<input class="form-control" name="password" type="password" minlength="8" placeholder="Password (optional)" autocomplete="new-password" />
+					<input class="form-control" name="confirm" type="password" minlength="8" placeholder="Confirm password" autocomplete="new-password" />
 					<p class="assign-hint">
-						They get an email to set their password. They will see only this store and the cases assigned to them.
+						Set a password to share with them yourself, or leave it empty and they get an email to choose their own. They will see only this store and the cases assigned to them.
 					</p>
 				</div>
 			{/if}
@@ -83,11 +91,15 @@
 
 			{#if errorMessage}<div class="alert alert-error" role="alert">{errorMessage}</div>{/if}
 			<div class="assign-actions">
+				<button type="button" class="btn btn-outline btn-sm" on:click={() => (open = false)}>Cancel</button>
 				<button type="submit" class="btn btn-primary btn-sm" data-mutates disabled={saving || !choice}>
 					{saving ? 'Assigning…' : 'Assign case'}
 				</button>
 			</div>
 		</form>
+			</div>
+		</div>
+		</div>
 	{/if}
 </div>
 
@@ -151,5 +163,53 @@
 	}
 	.assign-msg {
 		margin-top: 8px;
+	}
+	.assign-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+	.modal-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 1000;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 24px;
+		background: rgba(17, 29, 51, 0.6);
+		backdrop-filter: blur(4px);
+	}
+	.modal-box {
+		width: 100%;
+		max-width: 520px;
+		max-height: 90vh;
+		overflow-y: auto;
+		background: white;
+		border-radius: 18px;
+		box-shadow: 0 24px 80px rgba(0, 0, 0, 0.3);
+	}
+	.modal-hdr {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 18px 24px 14px;
+		border-bottom: 1px solid var(--grey-line);
+	}
+	.modal-hdr h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 700;
+	}
+	.modal-x {
+		width: 28px;
+		height: 28px;
+		border: none;
+		border-radius: 50%;
+		background: #f3f4f6;
+		cursor: pointer;
+	}
+	.modal-body {
+		padding: 20px 24px;
 	}
 </style>

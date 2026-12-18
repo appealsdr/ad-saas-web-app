@@ -475,6 +475,8 @@ export function createCaseActions<P extends Partial<Record<string, string>> & { 
 				if (!canManageAccountContacts(actor.role)) {
 					return fail(403, { assignError: 'Only account owners and admins can add a new person.' });
 				}
+				const pw = String(form.get('password') ?? '');
+				if (pw && pw !== String(form.get('confirm') ?? '')) return fail(400, { assignError: 'Passwords do not match.' });
 				const invited = await inviteAssistant({
 					accountId: store.account_id,
 					actorUserId: user.id,
@@ -482,6 +484,8 @@ export function createCaseActions<P extends Partial<Record<string, string>> & { 
 					firstName: String(form.get('firstName') ?? ''),
 					lastName: String(form.get('lastName') ?? ''),
 					email: String(form.get('email') ?? ''),
+					phone: String(form.get('phone') ?? ''),
+					password: pw || undefined,
 					origin: new URL(request.url).origin
 				});
 				if (!invited.ok) return fail(invited.status, { assignError: invited.error });
