@@ -224,6 +224,24 @@ export function getListingsRestrictions(accessToken: string, asin: string, selle
 	});
 }
 
+// ─── Detail for one order (used to enrich claims and chargebacks) ─────────
+
+/** The money trail of one order: sale, refund, claim, chargeback, fees. Needs the Finance and Accounting role. */
+export function listFinancialEventsByOrderId(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'listFinancialEventsByOrderId', path: `/finances/v0/orders/${encodeURIComponent(orderId)}/financialEvents`, query: { MaxResultsPerPage: 100 }, maxRetries: 1
+	});
+}
+
+/** The order's own facts. Needs the Inventory and Order Tracking role. Buyer fields are never read. */
+export function getOrder(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({ accessToken, operation: 'getOrder', path: `/orders/v0/orders/${encodeURIComponent(orderId)}`, maxRetries: 1 });
+}
+
+export function getOrderItems(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({ accessToken, operation: 'getOrderItems', path: `/orders/v0/orders/${encodeURIComponent(orderId)}/orderItems`, maxRetries: 1 });
+}
+
 // ─── Finances: A-to-z claims + chargebacks charged to the seller ─────────
 
 type RawShipmentEvent = Record<string, unknown> & { AmazonOrderId?: string; PostedDate?: string; MarketplaceName?: string };

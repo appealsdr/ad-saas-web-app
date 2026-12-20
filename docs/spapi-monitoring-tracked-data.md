@@ -106,6 +106,15 @@ After the scan records a **blocked listing**, it looks up each affected SKU (up 
 - It runs only when the issue is new, its SKU list changed, or the detail is older than `SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS` (default 24), and stops before the run's time budget ends. Calls are paced by `SPAPI_MONITOR_ENRICH_DELAY_MS` (default 500).
 - A 403 (role missing) is recorded as "not available" with the HTTP status, asked once per issue, and never stops the scan. `SPAPI_MONITOR_ENRICH=false` turns it off. The calls are read-only.
 - The result is on the issue page ("Collected from Amazon"), in the history (an "Extra detail collected" event with the operations used), in the Case block ("Details collected from Amazon") and as a raw snapshot (`enrichment_listing`).
+- **Claims and chargebacks** get the same treatment per order (the newest `SPAPI_MONITOR_ENRICH_MAX_ORDERS`, default 5; orders already looked up are reused; orders on a marketplace outside the focus are skipped):
+
+  | Amazon call | Role | Kept |
+  |---|---|---|
+  | `listFinancialEventsByOrderId` | Finance and Accounting | sale, refund, claim, chargeback and adjustment amounts with dates, and the net |
+  | `getOrder` | Inventory and Order Tracking | status, purchase / ship-by / deliver-by dates, fulfilment channel, items shipped, replacement flag, total |
+  | `getOrderItems` | Inventory and Order Tracking | product title, SKU, ASIN, quantity, price |
+
+  No buyer data is read or stored (no name, address, email or phone), and the raw order and item answers are not saved, only the raw money trail. A 403 on one call (for example the Orders role) is recorded once and the rest is still kept. Order calls are paced at twice the delay because Amazon allows fewer of them.
 - The response fields were written from Amazon's documented shapes and are read defensively; confirm them once against a real seller account.
 
 ### Syncing an issue to Salesforce (admin)

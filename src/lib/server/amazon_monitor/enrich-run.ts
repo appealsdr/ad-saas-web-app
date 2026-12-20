@@ -9,7 +9,8 @@ import { sql } from '../db';
 import { logError, describeError } from '../error_log';
 import { marketplaceIdToCode } from '../spapi_reports';
 import type { JobContext, MonitoredStore } from './jobs';
-import { SpapiError, getCatalogItem, getListingsItem, getListingsRestrictions } from './spapi-client';
+import { SpapiError, getCatalogItem, getListingsItem, getListingsRestrictions, getOrder, getOrderItems, listFinancialEventsByOrderId } from './spapi-client';
+import { buildOrderEnrichment, orderInFocus, parseOrder, parseOrderFinances, parseOrderItems, type EnrichedOrder, type OrderEnrichment } from './enrichment-orders';
 import { buildBlockedListingEnrichment, needsEnrichment, parseCatalog, parseListing, parseRestrictions, type EnrichedListing, type Unavailable } from './enrichment';
 import { recordIssueEvents } from './issue-events';
 import { traceStep } from './trace';
@@ -23,11 +24,16 @@ type Section = Unavailable['section'];
 
 export async function enrichStoreIssues(ctx: JobContext, store: MonitoredStore, token: string, focusIds: ReadonlySet<string>): Promise<void> {
 	if (!ctx.cfg.enrichIssues || !store.sellerId) return;
-	const rows = await sql<{ id: string; subject_key: string; evidence: { items?: { key: string; sku?: string; asin?: string | null }[]; enrichment?: { dataHash?: string } } }[]>`
-		SELECT id, subject_key, evidence FROM spapi_issue_findings
-		WHERE store_id = ${store.id} AND issue_type = 'BLOCKED_LISTING' AND status NOT IN ('resolved', 'suppressed')
+	type Row = { id: string; issue_type: string; subject_key: string; evidence: { items?: { key: string; sku?: string; asin?: string | null; orderId?: string | null; marketplace?: string | null }[]; enrichment?: { dataHash?: string; enrichedAt?: string; items?: EnrichedOrder[] } } };
+	const rows = await sql<Row[]>`
+		SELECT id, issue_type, subject_key, evidence FROM spapi_issue_findings
+		WHERE store_id = ${store.id} AND issue_type IN ('BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK') AND status NOT IN ('resolved', 'suppressed')
 	`;
 	for (const row of rows) {
+		if (row.issue_type !== 'BLOCKED_LISTING') {
+			await enrichClaimOrders(ctx, store, token, row);
+			continue;
+		}
 		if (!focusIds.has(row.subject_key)) continue;
 		const all = (row.evidence.items ?? []).filter((i): i is { key: string; sku: string; asin?: string | null } => typeof i.sku === 'string' && !!i.sku);
 		if (all.length === 0) continue;
@@ -133,5 +139,99 @@ async function enrichBlockedListing(
 			reason: { rule: 'enrichment_blocked_listing', detail: `Collected listing, catalog and restriction details for ${items.length} of ${all.length} SKU(s).` },
 			sourceRef: { sources: ['LISTINGS_ITEMS', 'CATALOG_ITEMS', 'LISTINGS_RESTRICTIONS'], operations: [...operations], jobRunId: ctx.runId ?? null }
 		}]);
+	}
+}
+
+/** A-to-z claims and chargebacks: the money trail, order facts and products for the newest orders. */
+async function enrichClaimOrders(
+	ctx: JobContext, store: MonitoredStore, token: string,
+	row: { id: string; issue_type: string; evidence: { items?: { orderId?: string | null; marketplace?: string | null }[]; enrichment?: { dataHash?: string; enrichedAt?: string; items?: EnrichedOrder[] } } }
+): Promise<void> {
+	const seen = new Set<string>();
+	const all = (row.evidence.items ?? []).filter((i): i is { orderId: string; marketplace?: string | null } => {
+		if (typeof i.orderId !== 'string' || !i.orderId || seen.has(i.orderId)) return false;
+		seen.add(i.orderId);
+		return orderInFocus(i.marketplace, ctx.cfg.focusMarketplaces);
+	});
+	if (all.length === 0) return;
+	const orderIds = all.map((i) => i.orderId);
+	if (!needsEnrichment(row.evidence.enrichment, orderIds, new Date(), ctx.cfg.enrichmentMaxAgeHours)) return;
+	if (ctx.timeLeft() < STOP_WHEN_MS_LEFT) {
+		ctx.bump('enrichment_skipped_time');
+		return;
+	}
+	try {
+		const picked = orderIds.slice(-ctx.cfg.enrichmentMaxOrders);
+		const previous = row.evidence.enrichment;
+		const fresh = previous?.enrichedAt && Date.now() - Date.parse(previous.enrichedAt) < ctx.cfg.enrichmentMaxAgeHours * 3_600_000;
+		const known = new Map((fresh ? previous?.items ?? [] : []).map((o) => [o.orderId, o]));
+		const unavailable: Unavailable[] = [];
+		const dead = new Map<Unavailable['section'], number | null>();
+		const items: EnrichedOrder[] = [];
+		const raw: Record<string, unknown> = {};
+		const operations = new Set<string>();
+
+		async function attempt<T>(section: Unavailable['section'], subject: string, call: () => Promise<unknown>, parse: (r: unknown) => T): Promise<T | null> {
+			if (dead.has(section)) return null;
+			try {
+				const r = await call();
+				// Only the money trail is kept raw. Order and item answers can carry buyer data (email, address, gift text).
+				if (section === 'money') raw[`${subject}:${section}`] = r;
+				return parse(r);
+			} catch (e) {
+				const status = e instanceof SpapiError ? e.status : null;
+				unavailable.push({ section, status, message: e instanceof Error ? e.message.slice(0, 200) : String(e), subject });
+				if (status === 403 || status === 401) dead.set(section, status);
+				return null;
+			}
+		}
+
+		let stoppedEarly = false;
+		for (const orderId of picked) {
+			const reuse = known.get(orderId);
+			if (reuse) {
+				items.push(reuse);
+				continue;
+			}
+			if (ctx.timeLeft() < STOP_WHEN_MS_LEFT) {
+				stoppedEarly = true;
+				break;
+			}
+			operations.add('listFinancialEventsByOrderId');
+			const money = await attempt('money', orderId, () => listFinancialEventsByOrderId(token, orderId), (r) => parseOrderFinances(r, orderId));
+			operations.add('getOrder');
+			const order = await attempt('order', orderId, () => getOrder(token, orderId), parseOrder);
+			operations.add('getOrderItems');
+			const products = order || !dead.has('order') ? await attempt('products', orderId, () => getOrderItems(token, orderId), parseOrderItems) : null;
+			items.push({ orderId, money, order, products });
+			// The Orders API allows far fewer requests per second than the others.
+			if (ctx.cfg.enrichmentDelayMs > 0) await sleep(ctx.cfg.enrichmentDelayMs * 2);
+		}
+		for (const [section, status] of dead) if (status) traceStep('Enrichment', 'warn', `${section}: Amazon answered HTTP ${status}; the app role for it is probably not granted.`);
+		if (items.length === 0) return;
+
+		const enrichment: OrderEnrichment = buildOrderEnrichment({ marketplaceCode: ctx.cfg.focusMarketplaces.join(','), orderIds, items, unavailable, now: new Date() });
+		await sql`UPDATE spapi_issue_findings SET evidence = jsonb_set(evidence, '{enrichment}', ${sql.json(enrichment as unknown as Parameters<typeof sql.json>[0])}) WHERE id = ${row.id}`;
+		const rawText = JSON.stringify(raw);
+		if (Object.keys(raw).length) {
+			await sql`
+				INSERT INTO spapi_snapshots (store_id, kind, data, source_ref)
+				VALUES (${store.id}, 'enrichment_orders', ${sql.json({ findingId: row.id, raw: rawText.length <= MAX_RAW_BYTES ? raw : { truncated: true, bytes: rawText.length } } as never)}, ${row.id})`;
+		}
+		ctx.bump('enrichments_collected');
+		traceStep('Enrichment', unavailable.length ? 'warn' : 'ok', `Collected detail for ${items.length} order(s)${stoppedEarly ? ' (stopped early: out of time)' : ''}${unavailable.length ? `; ${unavailable.length} call(s) not available` : ''}.`);
+		if (enrichment.dataHash !== (previous?.dataHash ?? null)) {
+			await recordIssueEvents([{
+				findingId: row.id, storeId: store.id, type: 'enriched', actor: 'enrichment',
+				after: { orders: items.length, of: orderIds.length, unavailable: unavailable.length },
+				reason: { rule: 'enrichment_claim_orders', detail: `Collected the money trail, order facts and products for ${items.length} of ${orderIds.length} order(s).` },
+				sourceRef: { sources: ['FINANCES', 'ORDERS'], operations: [...operations], jobRunId: ctx.runId ?? null }
+			}]);
+		}
+	} catch (e) {
+		const d = describeError(e);
+		ctx.bump('enrichment_errors');
+		traceStep('Enrichment', 'error', d.errorMessage);
+		await logError({ source: 'amazon_monitor.enrichment', operation: 'enrich_claim_orders', severity: 'warn', accountId: store.accountId, errorMessage: d.errorMessage, stack: d.stack, context: { findingId: row.id } });
 	}
 }

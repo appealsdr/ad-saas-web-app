@@ -122,10 +122,10 @@
 <div class="adm-card">
 	<h2>Collected from Amazon</h2>
 	{#if enrichment}
-		<p class="small adm-muted">Looked up {when(enrichment.enrichedAt)} for {enrichment.items.length} of {enrichment.itemsTotal} SKU(s). This is copied into the Salesforce Case.</p>
+		<p class="small adm-muted">Looked up {when(enrichment.enrichedAt)} for {enrichment.items.length} of {enrichment.itemsTotal} item(s). This is copied into the Salesforce Case.</p>
 		<pre class="adm-pre">{enrichment.lines.join('\n')}</pre>
-		{#if enrichment.unavailable.some((u) => u.status === 403)}<p class="small err">Amazon denied some lookups (HTTP 403). The app probably lacks the Product Listing role, or this seller must authorize again.</p>{/if}
-	{:else if i.issue_type === 'BLOCKED_LISTING'}
+		{#if enrichment.unavailable.some((u) => u.status === 403)}<p class="small err">Amazon denied some lookups (HTTP 403). The app probably lacks the role for them (Product Listing, Finance and Accounting, or Inventory and Order Tracking), or this seller must authorize again.</p>{/if}
+	{:else if data.detail.enrichable}
 		<p class="adm-null">Not collected yet. It is collected during the next scan or manual check{i.status === 'resolved' ? ', but this issue is resolved' : ''}.</p>
 	{:else}
 		<p class="adm-null">No extra lookups exist for this type of issue yet. The evidence below is everything the scan collected.</p>

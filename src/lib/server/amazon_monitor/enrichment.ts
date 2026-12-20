@@ -27,7 +27,7 @@ export interface EnrichedListing {
 }
 
 export interface Unavailable {
-	section: 'listing' | 'catalog' | 'restrictions';
+	section: 'listing' | 'catalog' | 'restrictions' | 'money' | 'order' | 'products';
 	/** HTTP status Amazon answered with, or null for a network problem. */
 	status: number | null;
 	message: string;
@@ -153,6 +153,9 @@ export function buildBlockedListingEnrichment(args: {
 		items: args.items, itemsTotal: args.itemsTotal, unavailable: args.unavailable.slice(0, 20), lines: renderListingLines(args.items, args.unavailable, args.itemsTotal)
 	};
 }
+
+/** Issue types that get extra lookups (the admin page says so for the others). */
+export const ENRICHABLE_TYPES: ReadonlySet<string> = new Set(['BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK']);
 
 /** True when the issue needs (re)collecting: nothing yet, a different SKU list, or older than the limit. */
 export function needsEnrichment(existing: unknown, skus: string[], now: Date, maxAgeHours: number): boolean {

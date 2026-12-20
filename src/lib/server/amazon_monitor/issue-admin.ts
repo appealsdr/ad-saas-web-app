@@ -7,6 +7,7 @@ import { sql } from '../db';
 import { redactValue } from '../admin/redact';
 import { ISSUE_TYPE_BY_KEY, ISSUE_TYPES, type IssueTypeKey } from './catalog';
 import { referenceFor, type IssueReference } from './references';
+import { ENRICHABLE_TYPES } from './enrichment';
 
 export const ISSUE_STATUSES = ['open', 'review', 'case_created', 'linked_existing', 'suppressed', 'resolved'] as const;
 export const ISSUE_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
@@ -156,6 +157,7 @@ export interface IssueDetail {
 	};
 	events: IssueEventRow[];
 	reference: IssueReference;
+	enrichable: boolean;
 	related: { id: string; title: string; status: string; severity: string }[];
 }
 
@@ -186,6 +188,7 @@ export async function issueDetail(id: string): Promise<IssueDetail | null> {
 		issue: { ...row, type_label: ISSUE_TYPE_BY_KEY.get(type)?.label ?? row.issue_type, evidence: redactValue(row.evidence) },
 		events: events.map((e) => ({ ...e, before: redactValue(e.before), after: redactValue(e.after), reason: redactValue(e.reason), source_ref: redactValue(e.source_ref) })),
 		reference: referenceFor(type, row.evidence),
+		enrichable: ENRICHABLE_TYPES.has(row.issue_type),
 		related
 	};
 }

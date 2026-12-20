@@ -111,6 +111,8 @@ export interface MonitorConfig {
 	enrichIssues: boolean;
 	/** SPAPI_MONITOR_ENRICH_MAX_SKUS (default 10) — SKUs looked up per issue. */
 	enrichmentMaxSkus: number;
+	/** SPAPI_MONITOR_ENRICH_MAX_ORDERS (default 5) — orders looked up per claim or chargeback issue (the newest). */
+	enrichmentMaxOrders: number;
 	/** SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS (default 24) — collect again after this, even when nothing changed. */
 	enrichmentMaxAgeHours: number;
 	/** SPAPI_MONITOR_ENRICH_DELAY_MS (default 500) — pause between SKUs to stay inside Amazon's rate limits. */
@@ -200,6 +202,7 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		focusMarketplaces: focus.length ? focus : [...DEFAULT_FOCUS_MARKETPLACES],
 		enrichIssues: bool(e.SPAPI_MONITOR_ENRICH, true),
 		enrichmentMaxSkus: int(e.SPAPI_MONITOR_ENRICH_MAX_SKUS, 10, 1, 50),
+		enrichmentMaxOrders: int(e.SPAPI_MONITOR_ENRICH_MAX_ORDERS, 5, 1, 25),
 		enrichmentMaxAgeHours: int(e.SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS, 24, 1, 168),
 		enrichmentDelayMs: int(e.SPAPI_MONITOR_ENRICH_DELAY_MS, 500, 0, 5000),
 		listingIssuePages: int(e.SPAPI_MONITOR_LISTING_PAGES, 5, 0, 50),
