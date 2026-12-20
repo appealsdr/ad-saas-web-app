@@ -88,6 +88,11 @@ Pruning happens during the scheduled issue scan.
 
 The panel shows the newest entries only (100 findings, 200 changes, 50 connection events, 15 manual runs, 15 scheduled runs, and the latest snapshot of each kind). Older rows stay in the database.
 
+### Focus marketplace and issue history
+
+- `SPAPI_MONITOR_MARKETPLACES` (default `US`) limits what the scan reads and records. Reports, listing scans, participations and findings for other marketplaces are skipped. Widen it by adding codes, for example `US,CA`.
+- `spapi_issue_events` (migration 054) keeps every change to an issue, append-only: detected, severity changed, escalated, evidence added, resolved. Each event carries the reason (rule, observed value, threshold) and the source (Amazon source names, the job run). A re-sighting that changed nothing writes no event.
+
 ## 6. Limits to keep in mind
 
 - The first check requests the Account Health report. A later check, usually minutes later, collects it.

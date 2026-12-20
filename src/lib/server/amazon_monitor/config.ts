@@ -29,6 +29,9 @@ export const DEFAULT_SPN_NOTIFICATION_TYPES = [
 	'LISTINGS_ITEM_STATUS_CHANGE'
 ] as const;
 
+/** The marketplaces the monitor watches unless SPAPI_MONITOR_MARKETPLACES says otherwise. */
+export const DEFAULT_FOCUS_MARKETPLACES = ['US'] as const;
+
 export interface SpnConfig {
 	/** SPN_ENABLED — poll the SQS queue and manage per-seller subscriptions. */
 	enabled: boolean;
@@ -84,6 +87,12 @@ export interface MonitorConfig {
 	authorizationWarnDays: number;
 
 	// ── Issue scan ──
+	/**
+	 * SPAPI_MONITOR_MARKETPLACES — comma-separated marketplace codes the monitor
+	 * watches (default "US"). Reports, listing scans, participations and findings
+	 * for any other marketplace are skipped. Widen later by changing this one value.
+	 */
+	focusMarketplaces: string[];
 	/** SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS (default 24) — re-request the account health report after this. */
 	performanceReportMaxAgeHours: number;
 	/** SPAPI_MONITOR_LISTING_PAGES (default 5) — searchListingsItems pages (20 items each) per store per scan. */
@@ -148,6 +157,7 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 				: new Set(autoRaw.filter((k): k is IssueTypeKey => known.has(k)));
 
 	const types = list(e.SPN_NOTIFICATION_TYPES);
+	const focus = [...new Set(list(e.SPAPI_MONITOR_MARKETPLACES).map((c) => c.toUpperCase()))];
 
 	return {
 		enabled: bool(e.SPAPI_MONITOR_ENABLED, false),
@@ -164,6 +174,7 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		authorizationTtlDays: int(e.SPAPI_AUTHORIZATION_TTL_DAYS, 365, 0, 3650),
 		authorizationWarnDays: int(e.SPAPI_AUTHORIZATION_WARN_DAYS, 30, 1, 120),
 		performanceReportMaxAgeHours: int(e.SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS, 24, 1, 168),
+		focusMarketplaces: focus.length ? focus : [...DEFAULT_FOCUS_MARKETPLACES],
 		listingIssuePages: int(e.SPAPI_MONITOR_LISTING_PAGES, 5, 0, 50),
 		repeatWindowDays: int(e.SPAPI_MONITOR_REPEAT_WINDOW_DAYS, 180, 1, 730),
 		snapshotRetentionDays: int(e.SPAPI_MONITOR_SNAPSHOT_RETENTION_DAYS, 90, 7, 730),

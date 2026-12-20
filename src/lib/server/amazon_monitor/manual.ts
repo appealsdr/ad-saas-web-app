@@ -36,6 +36,8 @@ export async function runManualCheck(args: { accountId: string; storeId: string;
 		const ctx: JobContext = {
 			cfg,
 			cursor: null,
+			actor: `admin:${args.requestedBy}`,
+			runId: run.id,
 			timeLeft: () => deadline - Date.now(),
 			stats,
 			bump: (key, by = 1) => void (stats[key] = (typeof stats[key] === 'number' ? (stats[key] as number) : 0) + by),

@@ -32,6 +32,7 @@ export function buildEvidence(f: DetectedFinding, items: EvidenceItem[]): Stored
 	return {
 		...f.evidence,
 		summary: f.summary,
+		reason: f.reason,
 		expediteBy: f.expediteBy,
 		items: items.slice(-MAX_STORED_ITEMS),
 		itemsTotal: items.length

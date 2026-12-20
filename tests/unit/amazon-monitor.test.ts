@@ -11,6 +11,7 @@ import { authorizationRenewal, classifyProbeError, nextSpapiHealth, spnEvent, sp
 import { buildCasePayload, buildCaseDescription, type CaseContext } from '$lib/server/amazon_monitor/case-builder';
 import { batchResult } from '$lib/server/amazon_monitor/jobs';
 import { SF_CASE_FIELDS } from '$lib/server/amazon_monitor/sf-schema';
+import { diffIssue } from '$lib/server/amazon_monitor/issue-events';
 
 const US = 'ATVPDKIKX0DER';
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -393,5 +394,80 @@ describe('batch cursor', () => {
 		expect(batchResult(s(25), 25, 25, null)).toEqual({ done: false, nextCursor: 'id-24' });
 		expect(batchResult(s(10), 4, 25, 'c')).toEqual({ done: false, nextCursor: 'id-3' });
 		expect(batchResult([], 0, 25, 'c')).toEqual({ done: true, nextCursor: null });
+	});
+});
+
+// ─── Focus marketplace ────────────────────────────────────────────────────
+
+describe('focus marketplace', () => {
+	it('defaults to the US only', () => {
+		expect(parseMonitorConfig({}).focusMarketplaces).toEqual(['US']);
+	});
+	it('can be widened with SPAPI_MONITOR_MARKETPLACES (upper-cased, de-duplicated)', () => {
+		expect(parseMonitorConfig({ SPAPI_MONITOR_MARKETPLACES: 'us, ca,US' }).focusMarketplaces).toEqual(['US', 'CA']);
+	});
+	it('an empty value falls back to the US', () => {
+		expect(parseMonitorConfig({ SPAPI_MONITOR_MARKETPLACES: ' , ' }).focusMarketplaces).toEqual(['US']);
+	});
+});
+
+// ─── Why an issue was found ───────────────────────────────────────────────
+
+describe('every finding says why it was raised', () => {
+	it('detectors always return a rule, a sentence and an observed value', () => {
+		const prev = perf({ capturedAt: '2026-11-19T06:00:00Z' });
+		prev.marketplaces[0].odr[1].claims = 0;
+		const issue = { code: '18027', message: 'Suppressed', severity: 'ERROR' as const, categories: [], enforcementActions: ['LISTING_SUPPRESSED'], exemption: null };
+		const inputs: DetectionInput[] = [
+			base({ spnAccountStatus: { current: 'AT_RISK', previous: 'NORMAL', eventTime: '2026-11-20T10:00:00Z' } }),
+			base({ spnAccountStatus: { current: 'DEACTIVATED', previous: 'AT_RISK', eventTime: '2026-11-20T10:00:00Z' } }),
+			base({ performance: perf({ ahr: 150 }) }),
+			base({ performance: perf(), previousPerformance: prev }),
+			base({ performance: perf({ listing: 5 }), previousPerformance: perf({ capturedAt: '2026-11-19T06:00:00Z', listing: 1 }) }),
+			base({ financeEvents: { guaranteeClaims: [{ orderId: '1', postedDate: '2026-11-19', amount: -5, currency: 'USD', marketplace: 'Amazon.com' }], chargebacks: [] } }),
+			base({ listingIssues: [{ marketplaceId: US, sku: 'A', asin: 'B0A', productName: 'a', issues: [issue] }] }),
+			base({ participations: [{ marketplaceId: US, isParticipating: true, hasSuspendedListings: true }] })
+		];
+		const findings = inputs.flatMap((i) => detectFindings(i).findings);
+		expect(findings.length).toBeGreaterThanOrEqual(8);
+		for (const f of findings) {
+			expect(f.reason.rule, f.title).toMatch(/^[a-z0-9_]+$/);
+			expect(f.reason.detail.length, f.title).toBeGreaterThan(20);
+			expect(f.reason.observed, f.title).not.toBeUndefined();
+		}
+	});
+	it('the reason is stored with the finding evidence', async () => {
+		const { buildEvidence } = await import('$lib/server/amazon_monitor/findings');
+		const f = detectFindings(base({ spnAccountStatus: { current: 'AT_RISK', previous: 'NORMAL', eventTime: '2026-11-20T10:00:00Z' } })).findings[0];
+		expect(buildEvidence(f, f.items).reason).toEqual(f.reason);
+	});
+});
+
+describe('issue history diff', () => {
+	const same = { severity: 'high' as const, status: 'review' as const, summary: 'a' };
+	const merged = { severity: 'high' as const, status: 'review' as const, summary: 'a', newItemCount: 0, escalated: false };
+	it('writes nothing when an hourly re-sighting changed nothing', () => {
+		expect(diffIssue(same, merged)).toEqual([]);
+	});
+	it('records a severity change', () => {
+		expect(diffIssue(same, { ...merged, severity: 'critical' }).map((e) => e.type)).toEqual(['severity_changed']);
+	});
+	it('records escalation to an open issue', () => {
+		expect(diffIssue(same, { ...merged, status: 'open', escalated: true }).map((e) => e.type)).toEqual(['escalated']);
+	});
+	it('records new evidence', () => {
+		expect(diffIssue(same, { ...merged, newItemCount: 2 })[0]).toMatchObject({ type: 'evidence_added', after: { newItems: 2 } });
+	});
+	it('a summary-only change is one "updated" event; a more specific event takes its place', () => {
+		expect(diffIssue(same, { ...merged, summary: 'b' }).map((e) => e.type)).toEqual(['updated']);
+		expect(diffIssue(same, { ...merged, summary: 'b', severity: 'critical' }).map((e) => e.type)).toEqual(['severity_changed']);
+	});
+});
+
+describe('history migration', () => {
+	const sqlText = readFileSync(join(process.cwd(), 'db/migrations/054_spapi_issue_events.sql'), 'utf8');
+	it('only adds a new table and indexes (no change to existing customer tables)', () => {
+		expect(sqlText).toMatch(/CREATE TABLE IF NOT EXISTS spapi_issue_events/);
+		expect(sqlText).not.toMatch(/ALTER TABLE|DROP |DELETE FROM|UPDATE /i);
 	});
 });
