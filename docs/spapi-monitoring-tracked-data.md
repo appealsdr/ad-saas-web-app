@@ -115,6 +115,7 @@ After the scan records a **blocked listing**, it looks up each affected SKU (up 
   | `getOrderItems` | Inventory and Order Tracking | product title, SKU, ASIN, quantity, price |
 
   No buyer data is read or stored (no name, address, email or phone), and the raw order and item answers are not saved, only the raw money trail. A 403 on one call (for example the Orders role) is recorded once and the rest is still kept. Order calls are paced at twice the delay because Amazon allows fewer of them.
+- **Account Health issues** (at risk, deactivated, FBA / FBM suspension) are explained from data the monitor already saved, so they need no extra Amazon call or role: the status changes (from status-change notifications and from differences between saved reports), the rating's movement over the saved reports (up to 45 days), the score by report, and the metrics Amazon currently rates bad (order defect, late shipment, cancellation, tracking, on-time delivery and policy counts, each with its target). It is rebuilt when a new report or status change arrives. A real-time account lookup (`getAccount`) is not used yet.
 - The response fields were written from Amazon's documented shapes and are read defensively; confirm them once against a real seller account.
 
 ### Syncing an issue to Salesforce (admin)

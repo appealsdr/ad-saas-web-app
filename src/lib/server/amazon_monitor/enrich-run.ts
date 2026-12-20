@@ -12,6 +12,9 @@ import type { JobContext, MonitoredStore } from './jobs';
 import { SpapiError, getCatalogItem, getListingsItem, getListingsRestrictions, getOrder, getOrderItems, listFinancialEventsByOrderId } from './spapi-client';
 import { buildOrderEnrichment, orderInFocus, parseOrder, parseOrderFinances, parseOrderItems, type EnrichedOrder, type OrderEnrichment } from './enrichment-orders';
 import { buildBlockedListingEnrichment, needsEnrichment, parseCatalog, parseListing, parseRestrictions, type EnrichedListing, type Unavailable } from './enrichment';
+import { HEALTH_ISSUE_TYPES, buildHealthEnrichment, healthKey, type StatusChange } from './enrichment-health';
+import { readAccountStatusChange } from './spn-types';
+import type { PerformanceSnapshot } from './performance';
 import { recordIssueEvents } from './issue-events';
 import { traceStep } from './trace';
 
@@ -27,9 +30,13 @@ export async function enrichStoreIssues(ctx: JobContext, store: MonitoredStore, 
 	type Row = { id: string; issue_type: string; subject_key: string; evidence: { items?: { key: string; sku?: string; asin?: string | null; orderId?: string | null; marketplace?: string | null }[]; enrichment?: { dataHash?: string; enrichedAt?: string; items?: EnrichedOrder[] } } };
 	const rows = await sql<Row[]>`
 		SELECT id, issue_type, subject_key, evidence FROM spapi_issue_findings
-		WHERE store_id = ${store.id} AND issue_type IN ('BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK') AND status NOT IN ('resolved', 'suppressed')
+		WHERE store_id = ${store.id} AND issue_type IN ('BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK', 'ACCOUNT_AT_RISK', 'SUSPENDED_ACCOUNT', 'FBA_ACCOUNT_SUSPENSION', 'FBM_ACCOUNT_SUSPENSION') AND status NOT IN ('resolved', 'suppressed')
 	`;
 	for (const row of rows) {
+		if (HEALTH_ISSUE_TYPES.has(row.issue_type)) {
+			await enrichAccountHealth(ctx, store, focusIds, row);
+			continue;
+		}
 		if (row.issue_type !== 'BLOCKED_LISTING') {
 			await enrichClaimOrders(ctx, store, token, row);
 			continue;
@@ -233,5 +240,51 @@ async function enrichClaimOrders(
 		ctx.bump('enrichment_errors');
 		traceStep('Enrichment', 'error', d.errorMessage);
 		await logError({ source: 'amazon_monitor.enrichment', operation: 'enrich_claim_orders', severity: 'warn', accountId: store.accountId, errorMessage: d.errorMessage, stack: d.stack, context: { findingId: row.id } });
+	}
+}
+
+/** Account-level issues: how the account got here, from the reports and notifications already saved (no Amazon calls). */
+async function enrichAccountHealth(
+	ctx: JobContext, store: MonitoredStore, focusIds: ReadonlySet<string>,
+	row: { id: string; evidence: { enrichment?: { dataHash?: string; forKey?: string; enrichedAt?: string } } }
+): Promise<void> {
+	try {
+		const [snaps, notes] = await Promise.all([
+			sql<{ data: PerformanceSnapshot; captured_at: Date }[]>`
+				SELECT data, captured_at FROM spapi_snapshots
+				WHERE store_id = ${store.id} AND kind = 'performance' AND captured_at > now() - interval '45 days'
+				ORDER BY captured_at DESC LIMIT 60`,
+			sql<{ payload: Record<string, unknown>; event_time: Date | null; received_at: Date }[]>`
+				SELECT payload, event_time, received_at FROM spapi_notifications
+				WHERE store_id = ${store.id} AND notification_type = 'ACCOUNT_STATUS_CHANGED' AND received_at > now() - interval '90 days'
+				ORDER BY COALESCE(event_time, received_at) DESC LIMIT 20`
+		]);
+		const notifications: StatusChange[] = [];
+		for (const n of notes) {
+			const c = readAccountStatusChange(n.payload);
+			if (c) notifications.push({ at: (n.event_time ?? n.received_at).toISOString(), previous: c.previous, current: c.current });
+		}
+		const snapshots = snaps.map((s) => ({
+			capturedAt: s.captured_at.toISOString(),
+			snapshot: { ...s.data, marketplaces: (s.data?.marketplaces ?? []).filter((m) => focusIds.has(m.marketplaceId)) } as PerformanceSnapshot
+		}));
+		const key = healthKey(snapshots[0]?.capturedAt ?? null, [...notifications].sort((a, b) => b.at.localeCompare(a.at))[0]?.at ?? null);
+		const prev = row.evidence.enrichment;
+		if (prev?.forKey === key && prev.enrichedAt && Date.now() - Date.parse(prev.enrichedAt) < ctx.cfg.enrichmentMaxAgeHours * 3_600_000) return;
+		const enrichment = buildHealthEnrichment({ marketplaceCode: ctx.cfg.focusMarketplaces.join(','), snapshots, notifications, now: new Date() });
+		await sql`UPDATE spapi_issue_findings SET evidence = jsonb_set(evidence, '{enrichment}', ${sql.json(enrichment as unknown as Parameters<typeof sql.json>[0])}) WHERE id = ${row.id}`;
+		ctx.bump('enrichments_collected');
+		if (enrichment.dataHash !== (prev?.dataHash ?? null)) {
+			await recordIssueEvents([{
+				findingId: row.id, storeId: store.id, type: 'enriched', actor: 'enrichment',
+				after: { reports: enrichment.reportsUsed, statusChanges: enrichment.statusChanges.length, badMetrics: enrichment.badMetrics.length },
+				reason: { rule: 'enrichment_account_health', detail: `Collected the status history, score trend and ${enrichment.badMetrics.length} metric(s) rated bad from ${enrichment.reportsUsed} saved report(s).` },
+				sourceRef: { sources: ['REPORT_SELLER_PERFORMANCE', 'SPN_ACCOUNT_STATUS_CHANGED'], operations: [], jobRunId: ctx.runId ?? null }
+			}]);
+		}
+	} catch (e) {
+		const d = describeError(e);
+		ctx.bump('enrichment_errors');
+		await logError({ source: 'amazon_monitor.enrichment', operation: 'enrich_account_health', severity: 'warn', accountId: store.accountId, errorMessage: d.errorMessage, stack: d.stack, context: { findingId: row.id } });
 	}
 }

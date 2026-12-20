@@ -155,7 +155,7 @@ export function buildBlockedListingEnrichment(args: {
 }
 
 /** Issue types that get extra lookups (the admin page says so for the others). */
-export const ENRICHABLE_TYPES: ReadonlySet<string> = new Set(['BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK']);
+export const ENRICHABLE_TYPES: ReadonlySet<string> = new Set(['BLOCKED_LISTING', 'AZ_CLAIMS', 'CHARGEBACK', 'ACCOUNT_AT_RISK', 'SUSPENDED_ACCOUNT', 'FBA_ACCOUNT_SUSPENSION', 'FBM_ACCOUNT_SUSPENSION']);
 
 /** True when the issue needs (re)collecting: nothing yet, a different SKU list, or older than the limit. */
 export function needsEnrichment(existing: unknown, skus: string[], now: Date, maxAgeHours: number): boolean {
