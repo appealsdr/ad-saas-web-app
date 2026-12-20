@@ -34,8 +34,12 @@ import { changed, diffListings, diffParticipations, diffPerformance, recordChang
 import { marketplaceIdsForCodes } from '../spapi_reports';
 import { getCaseCustomRecordTypeId } from '../salesforce/service-cases';
 import { canCreateCases, storeAllowed } from './config';
+import { refreshSyncedCases } from './issue-sync';
+import { canReadCaseStatus, refreshCaseStatuses } from './case-status';
+import { enrichStoreIssues } from './enrich-run';
 import { issueType, ISSUE_TYPE_BY_KEY, SEVERITY_RANK, type IssueTypeKey, type Severity, type SourceKey } from './catalog';
 import { detectFindings, effectiveAccountStatus, type DetectedFinding, type DetectionResult, type EvidenceItem, type FinanceItem, type ListingIssueItem } from './detectors';
+import { diffIssue, reasonOf, recordIssueEvents, sourceRefOf } from './issue-events';
 import { buildEvidence, initialStatus, mergeFinding, type FindingStatus, type StoredFinding } from './findings';
 import { normalizePerformanceReport, type PerformanceSnapshot } from './performance';
 import { readAccountStatusChange, type AccountStatus } from './spn-types';
@@ -67,6 +71,11 @@ async function latestSnapshots(storeId: string, kind: string, n = 2): Promise<{ 
 		SELECT data, captured_at FROM spapi_snapshots WHERE store_id = ${storeId} AND kind = ${kind}
 		ORDER BY captured_at DESC LIMIT ${n}
 	`;
+}
+
+/** Keep only the focus marketplaces of a saved report (older reports may include others). */
+function inFocus(snapshot: PerformanceSnapshot | null, focusIds: ReadonlySet<string>): PerformanceSnapshot | null {
+	return snapshot ? { ...snapshot, marketplaces: snapshot.marketplaces.filter((m) => focusIds.has(m.marketplaceId)) } : null;
 }
 
 async function ensurePerformance(ctx: JobContext, store: MonitoredStore, token: string, marketplaceIds: string[]) {
@@ -123,7 +132,7 @@ async function ensurePerformance(ctx: JobContext, store: MonitoredStore, token: 
 
 async function scanListings(ctx: JobContext, store: MonitoredStore, token: string, marketplaceIds: string[]): Promise<ListingIssueItem[] | null> {
 	if (ctx.cfg.listingIssuePages === 0 || !store.sellerId || marketplaceIds.length === 0) {
-		traceStep('Listings', 'warn', !store.sellerId ? 'Skipped: the store has no Seller ID.' : marketplaceIds.length === 0 ? 'Skipped: the store has no North American marketplace.' : 'Skipped: listing pages is set to 0.');
+		traceStep('Listings', 'warn', !store.sellerId ? 'Skipped: the store has no Seller ID.' : marketplaceIds.length === 0 ? 'Skipped: the store has no marketplace in the monitor focus.' : 'Skipped: listing pages is set to 0.');
 		return null;
 	}
 	const items: ListingIssueItem[] = [];
@@ -246,11 +255,12 @@ interface ActiveRow {
 	severity: Severity;
 	confidence: 'high' | 'low';
 	title: string;
+	summary: string | null;
 	evidence: StoredFinding['evidence'];
 	sfdc_case_id: string | null;
 }
 
-async function insertFinding(storeId: string, f: DetectedFinding, items: EvidenceItem[], status: FindingStatus): Promise<string | null> {
+async function insertFinding(ctx: JobContext, storeId: string, f: DetectedFinding, items: EvidenceItem[], status: FindingStatus): Promise<string | null> {
 	const [row] = await sql<{ id: string }[]>`
 		INSERT INTO spapi_issue_findings (store_id, issue_type, subject_key, severity, confidence, status, title, summary, evidence, sources)
 		VALUES (${storeId}, ${f.issueType}, ${f.subjectKey}, ${f.severity}, ${f.confidence}, ${status}, ${f.title.slice(0, 500)},
@@ -258,12 +268,19 @@ async function insertFinding(storeId: string, f: DetectedFinding, items: Evidenc
 		ON CONFLICT (store_id, issue_type, subject_key) WHERE status <> 'resolved' DO NOTHING
 		RETURNING id
 	`;
+	if (row) {
+		await recordIssueEvents([{
+			findingId: row.id, storeId, type: 'detected', actor: ctx.actor ?? 'scan',
+			after: { status, severity: f.severity, confidence: f.confidence, title: f.title, summary: f.summary },
+			reason: reasonOf(f), sourceRef: sourceRefOf(f, ctx.runId)
+		}]);
+	}
 	return row?.id ?? null;
 }
 
 async function recordFindings(ctx: JobContext, storeId: string, result: DetectionResult, comments: PendingComment[]): Promise<void> {
 	const active = await sql<ActiveRow[]>`
-		SELECT id, issue_type, subject_key, status, severity, confidence, title, evidence, sfdc_case_id
+		SELECT id, issue_type, subject_key, status, severity, confidence, title, summary, evidence, sfdc_case_id
 		FROM spapi_issue_findings WHERE store_id = ${storeId} AND status <> 'resolved'
 	`;
 	const byKey = new Map(active.map((a) => [`${a.issue_type}|${a.subject_key}`, a]));
@@ -276,7 +293,7 @@ async function recordFindings(ctx: JobContext, storeId: string, result: Detectio
 		const ex = byKey.get(key);
 		if (!ex) {
 			const status = initialStatus(f, ctx.cfg.autoCaseTypes);
-			const id = await insertFinding(storeId, f, f.items, status);
+			const id = await insertFinding(ctx, storeId, f, f.items, status);
 			if (id) {
 				ctx.bump(`findings_new_${status}`);
 				log.push({ area: 'finding', subject: f.title, from: null, to: `new, ${f.severity} (${status === 'open' ? 'would open a case' : 'for review'})` });
@@ -296,6 +313,12 @@ async function recordFindings(ctx: JobContext, storeId: string, result: Detectio
 			WHERE id = ${ex.id}
 		`;
 		if (m.escalated) ctx.bump('findings_escalated');
+		await recordIssueEvents(
+			diffIssue(
+				{ severity: ex.severity, status: ex.status, summary: ex.summary },
+				{ severity: m.severity, status: m.status, summary: f.summary.slice(0, 4000), newItemCount: m.newItems.length, escalated: m.escalated }
+			).map((d) => ({ ...d, findingId: ex.id, storeId, actor: ctx.actor ?? 'scan', reason: reasonOf(f), sourceRef: sourceRefOf(f, ctx.runId) }))
+		);
 		log.push(...changed('finding', `${f.title}: severity`, ex.severity, m.severity), ...changed('finding', `${f.title}: status`, ex.status, m.status));
 		if (m.newItems.length) log.push({ area: 'finding', subject: f.title, from: null, to: `${m.newItems.length} new item(s)` });
 		if (m.newItems.length && ex.sfdc_case_id) {
@@ -309,6 +332,11 @@ async function recordFindings(ctx: JobContext, storeId: string, result: Detectio
 		const def = ISSUE_TYPE_BY_KEY.get(a.issue_type);
 		if (!def || def.kind !== 'condition' || !evaluated.has(a.issue_type) || seen.has(`${a.issue_type}|${a.subject_key}`)) continue;
 		await sql`UPDATE spapi_issue_findings SET status = 'resolved', resolved_at = now() WHERE id = ${a.id}`;
+		await recordIssueEvents([{
+			findingId: a.id, storeId, type: 'resolved', actor: ctx.actor ?? 'scan', before: { status: a.status }, after: { status: 'resolved' },
+			reason: { rule: 'no_longer_reported', detail: 'The condition was checked in this run and Amazon no longer reports it.' },
+			sourceRef: { jobRunId: ctx.runId ?? null }
+		}]);
 		ctx.bump('findings_resolved');
 		log.push({ area: 'finding', subject: a.title, from: a.status, to: 'resolved' });
 		if (a.sfdc_case_id) comments.push({ findingId: a.id, caseId: a.sfdc_case_id, storeId, issueType: a.issue_type, kind: 'resolved', title: a.title, summary: '', newItems: [] });
@@ -332,12 +360,15 @@ export async function scanStore(ctx: JobContext, store: MonitoredStore, comments
 		ctx.bump('stores_skipped_no_token');
 		return false;
 	}
-	const marketplaceIds = marketplaceIdsForCodes(store.marketplaces).filter((id) => NA_MARKETPLACES.has(id));
+	const focusIds = new Set(marketplaceIdsForCodes(ctx.cfg.focusMarketplaces.join(';')));
+	const marketplaceIds = marketplaceIdsForCodes(store.marketplaces).filter((id) => NA_MARKETPLACES.has(id) && focusIds.has(id));
+	if (marketplaceIds.length === 0) traceStep('Marketplaces', 'warn', `Skipped: the store is not on a focus marketplace (${ctx.cfg.focusMarketplaces.join(', ')}).`);
 
-	const perf = await ensurePerformance(ctx, store, token, marketplaceIds);
+	const rawPerf = await ensurePerformance(ctx, store, token, marketplaceIds);
+	const perf = { latest: inFocus(rawPerf.latest, focusIds), previous: inFocus(rawPerf.previous, focusIds) };
 	const listingIssues = await scanListings(ctx, store, token, marketplaceIds);
 	const finance = await scanFinances(ctx, store, token, health.cursors ?? {});
-	const parts = await participations(store, token);
+	const parts = (await participations(store, token))?.filter((p) => focusIds.has(p.marketplaceId)) ?? null;
 	const spn = await latestSpnAccountStatus(store.id);
 	const history = await violationHistory(store.id, ctx.cfg.repeatWindowDays);
 
@@ -353,6 +384,7 @@ export async function scanStore(ctx: JobContext, store: MonitoredStore, comments
 		repeatWindowDays: ctx.cfg.repeatWindowDays
 	});
 	await recordFindings(ctx, store.id, result, comments);
+	await enrichStoreIssues(ctx, store, token, focusIds);
 
 	const eff = effectiveAccountStatus(spn, perf.latest);
 	const scores = (perf.latest?.marketplaces ?? []).map((m) => m.ahrScore).filter((s): s is number => s !== null);
@@ -412,7 +444,12 @@ async function flushComments(ctx: JobContext, comments: PendingComment[]): Promi
 		if (c.kind === 'items' && closed.closed.has(c.caseId) && c.detected) {
 			// The case for this event stream is closed → retire the finding and start a fresh one with the new items.
 			await sql`UPDATE spapi_issue_findings SET status = 'resolved', resolved_at = now() WHERE id = ${c.findingId}`;
-			await insertFinding(c.storeId, c.detected, c.newItems, initialStatus(c.detected, ctx.cfg.autoCaseTypes));
+			await recordIssueEvents([{
+				findingId: c.findingId, storeId: c.storeId, type: 'resolved', actor: ctx.actor ?? 'scan', after: { status: 'resolved' },
+				reason: { rule: 'case_closed_new_activity', detail: 'The Salesforce Case for this issue was closed, so the issue was retired and a new one started for the new activity.' },
+				sourceRef: { jobRunId: ctx.runId ?? null }
+			}]);
+			await insertFinding(ctx, c.storeId, c.detected, c.newItems, initialStatus(c.detected, ctx.cfg.autoCaseTypes));
 			ctx.bump('findings_restarted_after_closed_case');
 			continue;
 		}
@@ -460,6 +497,13 @@ async function createCasesLocked(
 ): Promise<void> {
 	const storeIds = stores.map((s) => s.id);
 	await flushComments(ctx, comments);
+
+	// Cases are opened by an admin from the SP-API Issues page unless auto-creation is switched on.
+	if (!ctx.cfg.autoCreateCases) {
+		ctx.bump('cases_would_create', open.length);
+		for (const f of open.slice(0, 25)) ctx.note('would_create', `${issueType(f.issue_type).label}: ${f.title}`);
+		return;
+	}
 
 	const daily = await sql<{ store_id: string; n: number }[]>`
 		SELECT store_id, count(*)::int AS n FROM spapi_issue_findings
@@ -527,6 +571,7 @@ async function pruneOldData(ctx: JobContext): Promise<void> {
 		    ) ranked WHERE rn <= 2
 		  )
 	`;
+	await sql`DELETE FROM spapi_api_usage WHERE hour < now() - interval '90 days'`;
 	// Processed ones, and ones that never matched a store (kept that long for manual re-linking).
 	await sql`DELETE FROM spapi_notifications WHERE (processed_at IS NOT NULL OR store_id IS NULL) AND received_at < now() - make_interval(days => ${days})`;
 }
@@ -550,6 +595,8 @@ export async function issueScanJob(ctx: JobContext): Promise<JobBatchResult> {
 	}
 	ctx.bump('stores_scanned', scanned.length);
 	await openCases(ctx, scanned, comments);
+	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
+	if (canReadCaseStatus(ctx.cfg)) await refreshCaseStatuses({ storeIds: scanned.map((s) => s.id), limit: ctx.cfg.maxCaseStatusReadsPerRun }, ctx.bump);
 	return batchResult(stores, attempted, ctx.cfg.maxStoresPerRun, ctx.cursor);
 }
 
@@ -570,4 +617,6 @@ export async function scanStoresNow(ctx: JobContext, storeIds: string[]): Promis
 		}
 	}
 	await openCases(ctx, scanned, comments);
+	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
+	if (canReadCaseStatus(ctx.cfg)) await refreshCaseStatuses({ storeIds: scanned.map((s) => s.id), limit: ctx.cfg.maxCaseStatusReadsPerRun }, ctx.bump);
 }

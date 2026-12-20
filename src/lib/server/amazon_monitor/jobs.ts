@@ -16,6 +16,7 @@ import { sql } from '../db';
 import { logError, describeError } from '../error_log';
 import { getMonitorConfig, validateMonitorConfig, type MonitorConfig } from './config';
 import { MonitorConfigError } from './connection-health';
+import { flushApiUsage } from './trace';
 
 export type JobName = 'spapi-connection-check' | 'spapi-issue-scan' | 'spn-drain';
 export const JOB_NAMES: readonly JobName[] = ['spapi-connection-check', 'spapi-issue-scan', 'spn-drain'];
@@ -23,6 +24,10 @@ export const JOB_NAMES: readonly JobName[] = ['spapi-connection-check', 'spapi-i
 export interface JobContext {
 	cfg: MonitorConfig;
 	cursor: string | null;
+	/** Who triggered this run, for the issue history: 'scan' (default), 'manual' or 'notification'. */
+	actor?: string;
+	/** job_runs.id of this run, kept in each history event's source reference. */
+	runId?: string | null;
 	/** ms left before the batch must stop starting new work. */
 	timeLeft: () => number;
 	stats: Record<string, number | string | string[]>;
@@ -87,6 +92,8 @@ export async function runJob(
 	const ctx: JobContext = {
 		cfg,
 		cursor: opts.cursor,
+		actor: 'scan',
+		runId: run.id,
 		timeLeft: () => deadline - Date.now(),
 		stats,
 		bump: (key, by = 1) => {
@@ -121,6 +128,7 @@ export async function runJob(
 		return { ...base, status: 'failed', reason, runId: run.id, done: true, nextCursor: null, stats };
 	} finally {
 		await releaseLease(job, holder).catch(() => {});
+		await flushApiUsage();
 	}
 }
 

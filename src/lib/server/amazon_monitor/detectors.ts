@@ -26,6 +26,7 @@ import {
 import { POLICY_LABELS, fulfillmentModel, type MarketplacePerformance, type PerformanceSnapshot, type RateMetric } from './performance';
 import { ACCOUNT_STATUS_RANK, type AccountStatus } from './spn-types';
 import { marketplaceIdToCode } from '../spapi_reports';
+import type { IssueReason } from './issue-events';
 
 export interface ListingIssueItem {
 	marketplaceId: string;
@@ -57,6 +58,8 @@ export interface EvidenceItem {
 }
 
 export interface DetectedFinding {
+	/** Why this was raised: the rule, the observed value and the threshold. Stored with the issue history. */
+	reason: IssueReason;
 	issueType: IssueTypeKey;
 	subjectKey: string;
 	severity: Severity;
@@ -159,7 +162,8 @@ function detectAccountStatus(input: DetectionInput, out: DetectedFinding[], eval
 			issueType: type, subjectKey: 'ACCOUNT', severity: 'critical', confidence: 'high',
 			title: 'Amazon deactivated the selling account',
 			summary: `Account status is DEACTIVATED (${source === 'SPN_ACCOUNT_STATUS_CHANGED' ? 'notification' : 'Account Health report'}, ${changedAt}). Fulfilment model: ${model}.${affected.length ? ` Marketplaces: ${affected.join(', ')}.` : ''} Expedited appeal window ends ${expediteBy}.`,
-			items: [], evidence: { ...evidence, fulfillmentModel: model }, sources: [source, 'REPORT_SELLER_PERFORMANCE'], expediteBy
+			items: [], evidence: { ...evidence, fulfillmentModel: model }, sources: [source, 'REPORT_SELLER_PERFORMANCE'], expediteBy,
+			reason: { rule: 'account_status_deactivated', detail: `Amazon reports the account status as DEACTIVATED (via ${source === 'SPN_ACCOUNT_STATUS_CHANGED' ? 'an account status notification' : 'the Account Health report'}).`, observed: status, threshold: 'any status other than NORMAL' }
 		});
 		return status;
 	}
@@ -170,7 +174,8 @@ function detectAccountStatus(input: DetectionInput, out: DetectedFinding[], eval
 			issueType: 'ACCOUNT_AT_RISK', subjectKey: 'ACCOUNT', severity: 'critical', confidence: 'high',
 			title: 'Account is at risk of deactivation',
 			summary: `Account status is AT_RISK (${source === 'SPN_ACCOUNT_STATUS_CHANGED' ? 'notification' : 'Account Health report'}, ${changedAt}).${affected.length ? ` Marketplaces: ${affected.join(', ')}.` : ''}${lowestAhr !== null ? ` Lowest AHR: ${lowestAhr}.` : ''}`,
-			items: [], evidence, sources: [source], expediteBy
+			items: [], evidence, sources: [source], expediteBy,
+			reason: { rule: 'account_status_at_risk', detail: `Amazon reports the account status as AT_RISK (via ${source === 'SPN_ACCOUNT_STATUS_CHANGED' ? 'an account status notification' : 'the Account Health report'}).`, observed: status, threshold: 'any status other than NORMAL' }
 		});
 	} else if (lowestAhr !== null && lowestAhr < AHR_BANDS.atRiskBelow) {
 		// Status says NORMAL but the score is in Amazon's at-risk band — inferred, review only.
@@ -178,7 +183,8 @@ function detectAccountStatus(input: DetectionInput, out: DetectedFinding[], eval
 			issueType: 'ACCOUNT_AT_RISK', subjectKey: 'ACCOUNT', severity: 'high', confidence: 'low',
 			title: `Account Health Rating ${lowestAhr} is in the at-risk band`,
 			summary: `AHR ${lowestAhr} is below ${AHR_BANDS.atRiskBelow} while the reported account status is ${status ?? 'unknown'}.`,
-			items: [], evidence, sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null
+			items: [], evidence, sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null,
+			reason: { rule: 'ahr_in_at_risk_band', detail: `The Account Health Rating is below Amazon's at-risk band while the reported status is ${status ?? 'unknown'}. This is our inference, not an Amazon status.`, observed: lowestAhr, threshold: `below ${AHR_BANDS.atRiskBelow}` }
 		});
 	}
 	return status;
@@ -225,7 +231,12 @@ function detectMetrics(input: DetectionInput, out: DetectedFinding[], evaluated:
 				title: `${code} Order Defect Rate ${pct(c.rate)} (${c.channel})${worst.v === 'warn' ? ' — approaching target' : ''}`,
 				summary: `ODR ${pct(c.rate)} vs target ${pct(c.target ?? PERFORMANCE_TARGETS.odr.max)} on ${c.denominator ?? '?'} orders: ${c.negativeFeedback ?? '?'} negative feedback, ${c.claims ?? '?'} A-to-z claims, ${c.chargebacks ?? '?'} chargebacks. Previous report: ${pct(prevC?.rate ?? null)}.`,
 				items: [], evidence: { marketplace: code, channels: m.odr, previous: prev?.odr ?? null },
-				sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null
+				sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null,
+				reason: {
+					rule: worst.v === 'breach' ? 'odr_above_target' : 'odr_near_target',
+					detail: `Order Defect Rate (${c.channel}) is ${worst.v === 'breach' ? 'at or above' : 'close to'} Amazon's target in the Account Health report.`,
+					observed: c.rate, threshold: c.target ?? PERFORMANCE_TARGETS.odr.max
+				}
 			});
 		}
 
@@ -245,7 +256,12 @@ function detectMetrics(input: DetectionInput, out: DetectedFinding[], evaluated:
 				title: `${code} ${s.name} ${pct(metric.rate)}${v === 'warn' ? ' — approaching target' : ''}`,
 				summary: `${s.name} ${pct(metric.rate)} vs target ${pct(metric.target ?? fallbackTarget ?? null)} (${metric.numerator ?? '?'} of ${metric.denominator ?? '?'}). Previous report: ${pct(s.prevMetric?.rate ?? null)}.`,
 				items: [], evidence: { marketplace: code, metric, previous: s.prevMetric },
-				sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null
+				sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null,
+				reason: {
+					rule: `${s.type.toLowerCase()}_${v === 'breach' ? 'breach' : 'near_target'}`,
+					detail: `${s.name} is ${v === 'breach' ? 'past' : 'close to'} Amazon's target in the Account Health report.`,
+					observed: metric.rate, threshold: metric.target ?? fallbackTarget ?? null
+				}
 			});
 		}
 	}
@@ -285,7 +301,8 @@ function detectFinance(input: DetectionInput, out: DetectedFinding[]): void {
 				title: `${d.items.length} new ${d.noun}${d.items.length === 1 ? '' : 's'} charged`,
 				summary: `${d.items.length} ${d.noun}(s) posted in Finances, ${total.toFixed(2)} ${d.items[0].currency ?? ''} in total. In the current ODR window: ${now ?? '?'} (previous report ${before ?? '?'}).`,
 				items, evidence: { itemsTotal: d.items.length, odrWindow: inWindow },
-				sources: ['FINANCES', 'REPORT_SELLER_PERFORMANCE'], expediteBy: null
+				sources: ['FINANCES', 'REPORT_SELLER_PERFORMANCE'], expediteBy: null,
+				reason: { rule: `${d.type.toLowerCase()}_charged`, detail: `Finances shows ${d.items.length} new ${d.noun}(s) posted since the last check.`, observed: d.items.length, threshold: 'any new posting' }
 			});
 		} else if (now !== null && before !== null && now > before) {
 			out.push({
@@ -293,7 +310,8 @@ function detectFinance(input: DetectionInput, out: DetectedFinding[]): void {
 				title: `${d.noun[0].toUpperCase()}${d.noun.slice(1)}s in the ODR window rose from ${before} to ${now}`,
 				summary: `The Account Health report counts ${now} ${d.noun}s (was ${before}); nothing charged in Finances yet — likely still open.`,
 				items: [{ key: `${d.type}:odr:${input.performance?.capturedAt}`, current: now, previous: before }],
-				evidence: { odrWindow: inWindow }, sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null
+				evidence: { odrWindow: inWindow }, sources: ['REPORT_SELLER_PERFORMANCE'], expediteBy: null,
+				reason: { rule: `${d.type.toLowerCase()}_count_rose`, detail: `The ${d.noun} count in the Account Health report rose between two reports; Finances has not posted it yet.`, observed: now, threshold: `previous report: ${before}` }
 			});
 		}
 	}
@@ -369,7 +387,12 @@ function detectViolations(input: DetectionInput, accountStatus: AccountStatus | 
 					marketplace: mp(m.marketplaceId), category, label, before, after, tier, tierBasis: basis, repeat, baseline,
 					ahrBefore: prev?.ahrScore ?? null, ahrAfter: m.ahrScore, accountStatus, categoryStatus: metric.status
 				},
-				sources: ['REPORT_SELLER_PERFORMANCE', 'APP_DATA'], expediteBy: null
+				sources: ['REPORT_SELLER_PERFORMANCE', 'APP_DATA'], expediteBy: null,
+				reason: {
+					rule: 'policy_violation_count_rose',
+					detail: `The ${label.toLowerCase()} count rose between two Account Health reports. The impact tier (${tier}) is our estimate from ${basis.replace('_', ' ')}; Amazon does not give one.`,
+					observed: after, threshold: `previous report: ${before}`
+				}
 			});
 		}
 	}
@@ -415,7 +438,8 @@ function detectListings(input: DetectionInput, out: DetectedFinding[], evaluated
 			title: `${items.length} blocked listing${items.length === 1 ? '' : 's'} on ${mp(marketplaceId)}`,
 			summary: `Amazon reports enforcement (suppressed / removed / search-suppressed) on ${items.length} SKU(s): ${items.slice(0, 5).map((i) => i.sku).join(', ')}${items.length > 5 ? ', …' : ''}.`,
 			items: items.slice(0, MAX_ITEMS), evidence: { marketplace: mp(marketplaceId), itemsTotal: items.length },
-			sources: ['LISTINGS_ITEMS'], expediteBy: null
+			sources: ['LISTINGS_ITEMS'], expediteBy: null,
+			reason: { rule: 'listing_enforcement_action', detail: 'The Listings Items API returned an enforcement action (suppressed, removed or search-suppressed) on these SKUs.', observed: items.length, threshold: 'any blocking enforcement action' }
 		});
 	}
 	for (const [marketplaceId, items] of brandByMarketplace) {
@@ -424,7 +448,8 @@ function detectListings(input: DetectionInput, out: DetectedFinding[], evaluated
 			title: `${items.length} listing${items.length === 1 ? '' : 's'} with brand approval issues on ${mp(marketplaceId)}`,
 			summary: 'Listing errors mention brand approval / restriction — confirm with getListingsRestrictions before opening a case.',
 			items: items.slice(0, MAX_ITEMS), evidence: { marketplace: mp(marketplaceId), itemsTotal: items.length },
-			sources: ['LISTINGS_ITEMS'], expediteBy: null
+			sources: ['LISTINGS_ITEMS'], expediteBy: null,
+			reason: { rule: 'listing_brand_approval_text', detail: 'Listing error messages mention brand approval or restriction. This is inferred from the message text and should be confirmed.', observed: items.length, threshold: 'ERROR message mentions brand approval' }
 		});
 	}
 
@@ -436,7 +461,8 @@ function detectListings(input: DetectionInput, out: DetectedFinding[], evaluated
 			title: `Amazon flags suspended listings on ${mp(p.marketplaceId)}`,
 			summary: `getMarketplaceParticipations reports hasSuspendedListings=true${scanned ? ' but the listing scan did not find the SKUs (outside the pages scanned)' : ''}.`,
 			items: [], evidence: { marketplace: mp(p.marketplaceId), participation: p },
-			sources: ['SELLERS_PARTICIPATIONS'], expediteBy: null
+			sources: ['SELLERS_PARTICIPATIONS'], expediteBy: null,
+			reason: { rule: 'participation_has_suspended_listings', detail: 'getMarketplaceParticipations reports hasSuspendedListings=true for this marketplace.', observed: true, threshold: 'hasSuspendedListings = false' }
 		});
 	}
 }

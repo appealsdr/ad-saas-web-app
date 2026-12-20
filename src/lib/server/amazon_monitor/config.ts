@@ -29,6 +29,9 @@ export const DEFAULT_SPN_NOTIFICATION_TYPES = [
 	'LISTINGS_ITEM_STATUS_CHANGE'
 ] as const;
 
+/** The marketplaces the monitor watches unless SPAPI_MONITOR_MARKETPLACES says otherwise. */
+export const DEFAULT_FOCUS_MARKETPLACES = ['US'] as const;
+
 export interface SpnConfig {
 	/** SPN_ENABLED — poll the SQS queue and manage per-seller subscriptions. */
 	enabled: boolean;
@@ -60,6 +63,22 @@ export interface MonitorConfig {
 	/** SPAPI_MONITOR_CUSTOMER_FACING — off = results stay in the monitor's own tables, for the admin panel only. */
 	customerFacing: boolean;
 	createCases: boolean;
+	/**
+	 * SPAPI_MONITOR_AUTO_CREATE_CASES (default false) — the scan may open Cases by itself.
+	 * Off = Cases are opened only when an admin syncs an issue from the SP-API Issues page.
+	 */
+	autoCreateCases: boolean;
+	/**
+	 * SPAPI_MONITOR_SYNC_CASE_UPDATES (default true) — after an admin synced an issue, keep the
+	 * Amazon section of its Case current. Still needs DRY_RUN=false and CUSTOMER_FACING=true.
+	 */
+	syncCaseUpdates: boolean;
+	/** SPAPI_MONITOR_SYNC_CASE_STATUS (default true) — read the Case back (Status, owner, closed) so the admin pages show how it is handled. Read only. */
+	syncCaseStatus: boolean;
+	/** SPAPI_MONITOR_MAX_CASE_STATUS_READS_PER_RUN (default 100). */
+	maxCaseStatusReadsPerRun: number;
+	/** SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN (default 25). */
+	maxCaseUpdatesPerRun: number;
 	/** SPAPI_MONITOR_SYNC_SALESFORCE — push connection status + events to Salesforce (needs DRY_RUN=false). */
 	syncSalesforce: boolean;
 	/** SPAPI_MONITOR_STORE_ALLOWLIST — comma-separated local store ids; when set, ONLY these stores are processed. */
@@ -84,8 +103,24 @@ export interface MonitorConfig {
 	authorizationWarnDays: number;
 
 	// ── Issue scan ──
+	/**
+	 * SPAPI_MONITOR_MARKETPLACES — comma-separated marketplace codes the monitor
+	 * watches (default "US"). Reports, listing scans, participations and findings
+	 * for any other marketplace are skipped. Widen later by changing this one value.
+	 */
+	focusMarketplaces: string[];
 	/** SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS (default 24) — re-request the account health report after this. */
 	performanceReportMaxAgeHours: number;
+	/** SPAPI_MONITOR_ENRICH (default true) — collect extra Amazon detail for an issue (read-only calls). */
+	enrichIssues: boolean;
+	/** SPAPI_MONITOR_ENRICH_MAX_SKUS (default 10) — SKUs looked up per issue. */
+	enrichmentMaxSkus: number;
+	/** SPAPI_MONITOR_ENRICH_MAX_ORDERS (default 5) — orders looked up per claim or chargeback issue (the newest). */
+	enrichmentMaxOrders: number;
+	/** SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS (default 24) — collect again after this, even when nothing changed. */
+	enrichmentMaxAgeHours: number;
+	/** SPAPI_MONITOR_ENRICH_DELAY_MS (default 500) — pause between SKUs to stay inside Amazon's rate limits. */
+	enrichmentDelayMs: number;
 	/** SPAPI_MONITOR_LISTING_PAGES (default 5) — searchListingsItems pages (20 items each) per store per scan. */
 	listingIssuePages: number;
 	/** SPAPI_MONITOR_REPEAT_WINDOW_DAYS (default 180) — a violation in the same category inside this window is a "repeat". */
@@ -148,12 +183,18 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 				: new Set(autoRaw.filter((k): k is IssueTypeKey => known.has(k)));
 
 	const types = list(e.SPN_NOTIFICATION_TYPES);
+	const focus = [...new Set(list(e.SPAPI_MONITOR_MARKETPLACES).map((c) => c.toUpperCase()))];
 
 	return {
 		enabled: bool(e.SPAPI_MONITOR_ENABLED, false),
 		dryRun: bool(e.SPAPI_MONITOR_DRY_RUN, true),
 		customerFacing: bool(e.SPAPI_MONITOR_CUSTOMER_FACING, false),
 		createCases: bool(e.SPAPI_MONITOR_CREATE_CASES, false),
+		autoCreateCases: bool(e.SPAPI_MONITOR_AUTO_CREATE_CASES, false),
+		syncCaseUpdates: bool(e.SPAPI_MONITOR_SYNC_CASE_UPDATES, true),
+		syncCaseStatus: bool(e.SPAPI_MONITOR_SYNC_CASE_STATUS, true),
+		maxCaseStatusReadsPerRun: int(e.SPAPI_MONITOR_MAX_CASE_STATUS_READS_PER_RUN, 100, 1, 500),
+		maxCaseUpdatesPerRun: int(e.SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN, 25, 0, 200),
 		syncSalesforce: bool(e.SPAPI_MONITOR_SYNC_SALESFORCE, false),
 		storeAllowlist: allowlist.length ? allowlist : null,
 		maxCasesPerRun: int(e.SPAPI_MONITOR_MAX_CASES_PER_RUN, 10, 0, 200),
@@ -164,6 +205,12 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		authorizationTtlDays: int(e.SPAPI_AUTHORIZATION_TTL_DAYS, 365, 0, 3650),
 		authorizationWarnDays: int(e.SPAPI_AUTHORIZATION_WARN_DAYS, 30, 1, 120),
 		performanceReportMaxAgeHours: int(e.SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS, 24, 1, 168),
+		focusMarketplaces: focus.length ? focus : [...DEFAULT_FOCUS_MARKETPLACES],
+		enrichIssues: bool(e.SPAPI_MONITOR_ENRICH, true),
+		enrichmentMaxSkus: int(e.SPAPI_MONITOR_ENRICH_MAX_SKUS, 10, 1, 50),
+		enrichmentMaxOrders: int(e.SPAPI_MONITOR_ENRICH_MAX_ORDERS, 5, 1, 25),
+		enrichmentMaxAgeHours: int(e.SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS, 24, 1, 168),
+		enrichmentDelayMs: int(e.SPAPI_MONITOR_ENRICH_DELAY_MS, 500, 0, 5000),
 		listingIssuePages: int(e.SPAPI_MONITOR_LISTING_PAGES, 5, 0, 50),
 		repeatWindowDays: int(e.SPAPI_MONITOR_REPEAT_WINDOW_DAYS, 180, 1, 730),
 		snapshotRetentionDays: int(e.SPAPI_MONITOR_SNAPSHOT_RETENTION_DAYS, 90, 7, 730),
@@ -262,4 +309,23 @@ export function spnDestinationFor(spn: SpnConfig, type: string): string | null {
 	const def = SPN_TYPES[type];
 	if (!def) return null;
 	return def.destination === 'SQS' ? spn.sqsDestinationId : spn.eventBridgeDestinationId;
+}
+
+/** An admin may sync an issue to a new Salesforce Case from the admin pages. */
+export function canAdminSyncCases(cfg: MonitorConfig): boolean {
+	return canCreateCases(cfg);
+}
+
+/** The scan may keep the Case of an admin-synced issue current. */
+export function canUpdateSyncedCases(cfg: MonitorConfig): boolean {
+	return canWriteSalesforce(cfg) && cfg.syncCaseUpdates;
+}
+
+/** Why the sync button is unavailable, in plain words; null when it is available. */
+export function adminSyncBlockedReason(cfg: MonitorConfig): string | null {
+	if (!cfg.enabled) return 'Monitoring is off (SPAPI_MONITOR_ENABLED).';
+	if (cfg.dryRun) return 'Dry run is on (SPAPI_MONITOR_DRY_RUN), so nothing is written to Salesforce.';
+	if (!cfg.customerFacing) return 'Customer-facing mode is off (SPAPI_MONITOR_CUSTOMER_FACING). Cases appear in the customer Cases tab, so this stays blocked until you turn it on.';
+	if (!cfg.createCases) return 'Case creation is off (SPAPI_MONITOR_CREATE_CASES).';
+	return null;
 }

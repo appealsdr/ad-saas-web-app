@@ -10,7 +10,7 @@ import { checkStore } from './connection-check';
 import { MonitorConfigError } from './connection-health';
 import { scanStore } from './issue-scan';
 import { acquireLease, nextStoreBatch, releaseLease, type JobContext } from './jobs';
-import { record, traceStep, type Recording } from './trace';
+import { flushApiUsage, record, traceStep, type Recording } from './trace';
 
 const BUDGET_MS = 60_000;
 
@@ -36,6 +36,8 @@ export async function runManualCheck(args: { accountId: string; storeId: string;
 		const ctx: JobContext = {
 			cfg,
 			cursor: null,
+			actor: `admin:${args.requestedBy}`,
+			runId: run.id,
 			timeLeft: () => deadline - Date.now(),
 			stats,
 			bump: (key, by = 1) => void (stats[key] = (typeof stats[key] === 'number' ? (stats[key] as number) : 0) + by),
@@ -70,5 +72,6 @@ export async function runManualCheck(args: { accountId: string; storeId: string;
 		return { ok: true, runId: run.id, status };
 	} finally {
 		await releaseLease(lease, holder).catch(() => {});
+		await flushApiUsage();
 	}
 }
