@@ -20,6 +20,7 @@
 			<a href="/admin/accounts" aria-current={cur('/admin/accounts')}>Accounts</a>
 			<a href="/admin/users" aria-current={cur('/admin/users')}>Users</a>
 			<a href="/admin/spapi-issues" aria-current={cur('/admin/spapi-issues')}>SP-API Issues</a>
+			<a href="/admin/spapi-monitoring" aria-current={cur('/admin/spapi-monitoring')}>SP-API Monitoring</a>
 			{#if data.can.logs}<a href="/admin/logs" aria-current={cur('/admin/logs')}>Logs</a>{/if}
 			{#if data.can.data}<a href="/admin/data" aria-current={cur('/admin/data')}>Data &amp; SQL</a>{/if}
 			<a href="/admin/api-integrations" aria-current={cur('/admin/api-integrations')}>API</a>

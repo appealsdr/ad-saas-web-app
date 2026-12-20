@@ -16,6 +16,7 @@ import { sql } from '../db';
 import { logError, describeError } from '../error_log';
 import { getMonitorConfig, validateMonitorConfig, type MonitorConfig } from './config';
 import { MonitorConfigError } from './connection-health';
+import { flushApiUsage } from './trace';
 
 export type JobName = 'spapi-connection-check' | 'spapi-issue-scan' | 'spn-drain';
 export const JOB_NAMES: readonly JobName[] = ['spapi-connection-check', 'spapi-issue-scan', 'spn-drain'];
@@ -127,6 +128,7 @@ export async function runJob(
 		return { ...base, status: 'failed', reason, runId: run.id, done: true, nextCursor: null, stats };
 	} finally {
 		await releaseLease(job, holder).catch(() => {});
+		await flushApiUsage();
 	}
 }
 

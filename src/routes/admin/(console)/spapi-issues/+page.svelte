@@ -35,6 +35,7 @@
 <h1 class="adm-h1">SP-API Issues</h1>
 <p class="adm-sub">
 	Issues found from Amazon for connected stores, with the reason each was raised and its full history. Admin only: nothing on this page is visible to customers.
+	<a href="/admin/spapi-monitoring">Monitoring and usage →</a> ·
 	Watching marketplace{data.focus.length === 1 ? '' : 's'}: <strong>{data.focus.join(', ')}</strong>.
 </p>
 

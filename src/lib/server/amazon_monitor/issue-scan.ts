@@ -571,6 +571,7 @@ async function pruneOldData(ctx: JobContext): Promise<void> {
 		    ) ranked WHERE rn <= 2
 		  )
 	`;
+	await sql`DELETE FROM spapi_api_usage WHERE hour < now() - interval '90 days'`;
 	// Processed ones, and ones that never matched a store (kept that long for manual re-linking).
 	await sql`DELETE FROM spapi_notifications WHERE (processed_at IS NOT NULL OR store_id IS NULL) AND received_at < now() - make_interval(days => ${days})`;
 }
