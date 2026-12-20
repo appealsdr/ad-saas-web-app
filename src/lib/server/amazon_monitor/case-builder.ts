@@ -33,7 +33,7 @@ export interface CaseContext {
 		title: string;
 		firstSeenAt: string;
 		lastSeenAt: string;
-		evidence: Record<string, unknown> & { items?: EvidenceItem[]; summary?: string; expediteBy?: string | null };
+		evidence: Record<string, unknown> & { items?: EvidenceItem[]; summary?: string; expediteBy?: string | null; enrichment?: unknown };
 		sources: SourceKey[];
 	};
 	store: {
@@ -128,6 +128,11 @@ function descriptionLines(ctx: CaseContext): string[] {
 		lines.push('', `Items (${items.length}${typeof ev.itemsTotal === 'number' && ev.itemsTotal > items.length ? ` of ${ev.itemsTotal}` : ''}):`);
 		for (const i of items.slice(-25)) lines.push(`• ${fmtItem(i)}`);
 		if (items.length > 25) lines.push(`• … ${items.length - 25} more in Amazon_Evidence__c`);
+	}
+
+	const enrichment = ev.enrichment as { lines?: unknown } | undefined;
+	if (Array.isArray(enrichment?.lines) && enrichment.lines.length) {
+		lines.push('', 'Details collected from Amazon:', ...(enrichment.lines as unknown[]).filter((l): l is string => typeof l === 'string').slice(0, 40));
 	}
 
 	lines.push('', ...performanceLines(ctx.performance));

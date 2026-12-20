@@ -35,6 +35,7 @@ import { marketplaceIdsForCodes } from '../spapi_reports';
 import { getCaseCustomRecordTypeId } from '../salesforce/service-cases';
 import { canCreateCases, storeAllowed } from './config';
 import { refreshSyncedCases } from './issue-sync';
+import { enrichStoreIssues } from './enrich-run';
 import { issueType, ISSUE_TYPE_BY_KEY, SEVERITY_RANK, type IssueTypeKey, type Severity, type SourceKey } from './catalog';
 import { detectFindings, effectiveAccountStatus, type DetectedFinding, type DetectionResult, type EvidenceItem, type FinanceItem, type ListingIssueItem } from './detectors';
 import { diffIssue, reasonOf, recordIssueEvents, sourceRefOf } from './issue-events';
@@ -382,6 +383,7 @@ export async function scanStore(ctx: JobContext, store: MonitoredStore, comments
 		repeatWindowDays: ctx.cfg.repeatWindowDays
 	});
 	await recordFindings(ctx, store.id, result, comments);
+	await enrichStoreIssues(ctx, store, token, focusIds);
 
 	const eff = effectiveAccountStatus(spn, perf.latest);
 	const scores = (perf.latest?.marketplaces ?? []).map((m) => m.ahrScore).filter((s): s is number => s !== null);

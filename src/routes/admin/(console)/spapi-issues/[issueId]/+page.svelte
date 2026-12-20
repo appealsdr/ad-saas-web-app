@@ -10,6 +10,12 @@
 	$: i = data.detail.issue;
 	$: ref = data.detail.reference;
 	$: events = data.detail.events;
+	type Enriched = {
+		enrichedAt: string; itemsTotal: number; lines: string[];
+		items: { sku: string; asin: string | null; imageUrl: string | null }[];
+		unavailable: { section: string; status: number | null; subject: string }[];
+	};
+	$: enrichment = ((i.evidence as { enrichment?: Enriched } | null)?.enrichment ?? null);
 	$: reason = ((i.evidence as { reason?: { rule: string; detail: string; observed?: unknown; threshold?: unknown } } | null)?.reason ?? null);
 	const TONE: Record<string, [string, string]> = {
 		critical: ['#FEE2E2', '#b91c1c'], high: ['#FFEDD5', '#c2410c'], medium: ['#FEF3C7', '#92400e'], low: ['#E0F2FE', '#075985']
@@ -111,6 +117,19 @@
 		</dl>
 	{:else}<p class="adm-null">This issue was found before reasons were recorded.</p>{/if}
 	{#if i.summary}<p class="small adm-muted">{i.summary}</p>{/if}
+</div>
+
+<div class="adm-card">
+	<h2>Collected from Amazon</h2>
+	{#if enrichment}
+		<p class="small adm-muted">Looked up {when(enrichment.enrichedAt)} for {enrichment.items.length} of {enrichment.itemsTotal} SKU(s). This is copied into the Salesforce Case.</p>
+		<pre class="adm-pre">{enrichment.lines.join('\n')}</pre>
+		{#if enrichment.unavailable.some((u) => u.status === 403)}<p class="small err">Amazon denied some lookups (HTTP 403). The app probably lacks the Product Listing role, or this seller must authorize again.</p>{/if}
+	{:else if i.issue_type === 'BLOCKED_LISTING'}
+		<p class="adm-null">Not collected yet. It is collected during the next scan or manual check{i.status === 'resolved' ? ', but this issue is resolved' : ''}.</p>
+	{:else}
+		<p class="adm-null">No extra lookups exist for this type of issue yet. The evidence below is everything the scan collected.</p>
+	{/if}
 </div>
 
 <div class="adm-card">

@@ -93,6 +93,21 @@ The panel shows the newest entries only (100 findings, 200 changes, 50 connectio
 - `SPAPI_MONITOR_MARKETPLACES` (default `US`) limits what the scan reads and records. Reports, listing scans, participations and findings for other marketplaces are skipped. Widen it by adding codes, for example `US,CA`.
 - `spapi_issue_events` (migration 054) keeps every change to an issue, append-only: detected, severity changed, escalated, evidence added, resolved. Each event carries the reason (rule, observed value, threshold) and the source (Amazon source names, the job run). A re-sighting that changed nothing writes no event.
 
+### Extra detail collected for an issue (enrichment)
+
+After the scan records a **blocked listing**, it looks up each affected SKU (up to `SPAPI_MONITOR_ENRICH_MAX_SKUS`, default 10) and keeps the answer with the issue:
+
+| Amazon call | Role | Kept |
+|---|---|---|
+| `getListingsItem` | Product Listing | status (buyable / discoverable), price, stock by channel, issues with their enforcement actions |
+| `getCatalogItem` | Product Listing | brand, title, main image, sales rank |
+| `getListingsRestrictions` | Product Listing | whether the seller may list the ASIN, and the approval link when not |
+
+- It runs only when the issue is new, its SKU list changed, or the detail is older than `SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS` (default 24), and stops before the run's time budget ends. Calls are paced by `SPAPI_MONITOR_ENRICH_DELAY_MS` (default 500).
+- A 403 (role missing) is recorded as "not available" with the HTTP status, asked once per issue, and never stops the scan. `SPAPI_MONITOR_ENRICH=false` turns it off. The calls are read-only.
+- The result is on the issue page ("Collected from Amazon"), in the history (an "Extra detail collected" event with the operations used), in the Case block ("Details collected from Amazon") and as a raw snapshot (`enrichment_listing`).
+- The response fields were written from Amazon's documented shapes and are read defensively; confirm them once against a real seller account.
+
 ### Syncing an issue to Salesforce (admin)
 
 Review an issue under **Admin → SP-API Issues**, use **Preview what would be sent**, then **Sync to Salesforce** (platform admin, fresh MFA, audited).

@@ -107,6 +107,14 @@ export interface MonitorConfig {
 	focusMarketplaces: string[];
 	/** SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS (default 24) — re-request the account health report after this. */
 	performanceReportMaxAgeHours: number;
+	/** SPAPI_MONITOR_ENRICH (default true) — collect extra Amazon detail for an issue (read-only calls). */
+	enrichIssues: boolean;
+	/** SPAPI_MONITOR_ENRICH_MAX_SKUS (default 10) — SKUs looked up per issue. */
+	enrichmentMaxSkus: number;
+	/** SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS (default 24) — collect again after this, even when nothing changed. */
+	enrichmentMaxAgeHours: number;
+	/** SPAPI_MONITOR_ENRICH_DELAY_MS (default 500) — pause between SKUs to stay inside Amazon's rate limits. */
+	enrichmentDelayMs: number;
 	/** SPAPI_MONITOR_LISTING_PAGES (default 5) — searchListingsItems pages (20 items each) per store per scan. */
 	listingIssuePages: number;
 	/** SPAPI_MONITOR_REPEAT_WINDOW_DAYS (default 180) — a violation in the same category inside this window is a "repeat". */
@@ -190,6 +198,10 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		authorizationWarnDays: int(e.SPAPI_AUTHORIZATION_WARN_DAYS, 30, 1, 120),
 		performanceReportMaxAgeHours: int(e.SPAPI_MONITOR_PERFORMANCE_REPORT_MAX_AGE_HOURS, 24, 1, 168),
 		focusMarketplaces: focus.length ? focus : [...DEFAULT_FOCUS_MARKETPLACES],
+		enrichIssues: bool(e.SPAPI_MONITOR_ENRICH, true),
+		enrichmentMaxSkus: int(e.SPAPI_MONITOR_ENRICH_MAX_SKUS, 10, 1, 50),
+		enrichmentMaxAgeHours: int(e.SPAPI_MONITOR_ENRICH_MAX_AGE_HOURS, 24, 1, 168),
+		enrichmentDelayMs: int(e.SPAPI_MONITOR_ENRICH_DELAY_MS, 500, 0, 5000),
 		listingIssuePages: int(e.SPAPI_MONITOR_LISTING_PAGES, 5, 0, 50),
 		repeatWindowDays: int(e.SPAPI_MONITOR_REPEAT_WINDOW_DAYS, 180, 1, 730),
 		snapshotRetentionDays: int(e.SPAPI_MONITOR_SNAPSHOT_RETENTION_DAYS, 90, 7, 730),

@@ -198,6 +198,32 @@ export async function searchListingsWithIssues(
 	return { items, nextToken: res.pagination?.nextToken ?? null };
 }
 
+// ─── Detail for one listing / product (used to enrich an issue) ───────────
+
+/** One listing: summaries, issues, offers and stock. Needs the Product Listing role. */
+export function getListingsItem(accessToken: string, sellerId: string, sku: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getListingsItem', path: `/listings/2021-08-01/items/${encodeURIComponent(sellerId)}/${encodeURIComponent(sku)}`,
+		query: { marketplaceIds: marketplaceId, includedData: 'summaries,issues,offers,fulfillmentAvailability' }, maxRetries: 1
+	});
+}
+
+/** The product's catalog page: brand, title, main image, sales rank. */
+export function getCatalogItem(accessToken: string, asin: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getCatalogItem', path: `/catalog/2022-04-01/items/${encodeURIComponent(asin)}`,
+		query: { marketplaceIds: marketplaceId, includedData: 'summaries,images,salesRanks' }, maxRetries: 1
+	});
+}
+
+/** Whether the seller may list this ASIN, and how to get approval when not. */
+export function getListingsRestrictions(accessToken: string, asin: string, sellerId: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getListingsRestrictions', path: '/listings/2021-08-01/restrictions',
+		query: { asin, sellerId, marketplaceIds: marketplaceId }, maxRetries: 1
+	});
+}
+
 // ─── Finances: A-to-z claims + chargebacks charged to the seller ─────────
 
 type RawShipmentEvent = Record<string, unknown> & { AmazonOrderId?: string; PostedDate?: string; MarketplaceName?: string };
