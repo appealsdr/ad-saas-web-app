@@ -36,7 +36,7 @@
 	$: synced = !!i.sfdc_case_id;
 	$: canSync = !synced && ['open', 'review'].includes(i.status);
 	const DONE: Record<string, string> = {
-		'spapi.issue.sync': 'Sent to Salesforce.', 'spapi.issue.refresh': 'Salesforce Case updated.', 'spapi.issue.suppress': 'Issue suppressed.', 'spapi.issue.restore': 'Issue moved back to review.'
+		'spapi.issue.sync': 'Sent to Salesforce.', 'spapi.issue.refresh': 'Salesforce Case updated.', 'spapi.issue.status': 'Case status read from Salesforce.', 'spapi.issue.suppress': 'Issue suppressed.', 'spapi.issue.restore': 'Issue moved back to review.'
 	};
 	const actorLabel = (a: string) => (a.startsWith('admin:') ? `admin ${a.slice(6)}` : a);
 </script>
@@ -68,7 +68,20 @@
 			{#if i.sf_sync_origin === 'admin'}· sent by an admin {when(i.sf_synced_at)}. The Amazon section of the Case is kept current automatically{sync.updatesOn ? '' : ' (currently switched off)'}.{:else if i.status === 'linked_existing'}· linked to a Case that already existed. Its description is not changed.{:else}· opened by the scan.{/if}
 		</p>
 		{#if i.sf_last_sent_at}<p class="small adm-muted">Last update sent {when(i.sf_last_sent_at)}.</p>{/if}
+		<dl class="adm-kv">
+			<dt>Case status</dt><dd>{#if i.sf_status_checked_at}{i.sf_case_status ?? 'unknown'}{#if i.sf_case_closed} · <strong>closed</strong>{i.sf_case_closed_at ? ` ${when(i.sf_case_closed_at)}` : ''}{/if}{:else}<span class="adm-muted">Not read yet.</span>{/if}</dd>
+			{#if i.sf_case_owner}<dt>Owner</dt><dd>{i.sf_case_owner}</dd>{/if}
+			{#if i.sf_case_modified_at}<dt>Case last changed</dt><dd>{when(i.sf_case_modified_at)}</dd>{/if}
+			{#if i.sf_status_checked_at}<dt>Read from Salesforce</dt><dd>{when(i.sf_status_checked_at)}</dd>{/if}
+		</dl>
+		{#if i.sf_case_closed && i.status !== 'resolved'}<p class="err small">The Case is closed but Amazon still reports this issue. Check whether it needs a new Case.</p>{/if}
+		{#if i.sf_status_error}<p class="err small">Status read problem: {i.sf_status_error}</p>{/if}
 		{#if i.sf_update_error}<p class="err small">Last update problem: {i.sf_update_error}</p>{/if}
+		{#if sync.canAct}
+			<form method="POST" action="?/status" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
+				<button class="adm-btn secondary" disabled={busy}>Read Case status now</button>
+			</form>
+		{/if}
 		{#if i.sf_sync_origin === 'admin' && sync.canAct}
 			<form method="POST" action="?/refresh" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
 				<button class="adm-btn" disabled={busy || !!sync.blocked && !sync.updatesOn}>Update the Case now</button>

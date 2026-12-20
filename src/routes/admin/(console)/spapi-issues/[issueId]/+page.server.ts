@@ -1,3 +1,4 @@
+import { refreshCaseStatuses } from '$lib/server/amazon_monitor/case-status';
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { auditActor, clientIp, isUuid, requireStaff } from '$lib/server/admin/guard';
@@ -53,6 +54,11 @@ export const actions: Actions = {
 		if (!canUpdateSyncedCases(getMonitorConfig())) return { ok: false, error: 'Case updates are switched off (dry run, customer-facing mode or SPAPI_MONITOR_SYNC_CASE_UPDATES).' };
 		const out = await refreshSyncedCase(id, actor);
 		return out === 'error' || out === 'skipped_no_case' ? { ok: false, error: out === 'error' ? 'Salesforce rejected the update. See the issue history.' : 'This issue was not synced by an admin.' } : { ok: true };
+	}),
+	/** Read the Case back from Salesforce now (read only). */
+	status: (event) => audited(event, 'spapi.issue.status', async (id, actor) => {
+		const r = await refreshCaseStatuses({ onlyIds: [id], limit: 1, actor });
+		return r.errors ? { ok: false, error: 'The Case could not be read. See the issue page for the reason.' } : { ok: true };
 	}),
 	suppress: (event) => audited(event, 'spapi.issue.suppress', (id, actor) => setIssueSuppressed(id, actor, true)),
 	restore: (event) => audited(event, 'spapi.issue.restore', (id, actor) => setIssueSuppressed(id, actor, false))

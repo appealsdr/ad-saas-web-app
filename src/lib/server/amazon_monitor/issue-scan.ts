@@ -35,6 +35,7 @@ import { marketplaceIdsForCodes } from '../spapi_reports';
 import { getCaseCustomRecordTypeId } from '../salesforce/service-cases';
 import { canCreateCases, storeAllowed } from './config';
 import { refreshSyncedCases } from './issue-sync';
+import { canReadCaseStatus, refreshCaseStatuses } from './case-status';
 import { enrichStoreIssues } from './enrich-run';
 import { issueType, ISSUE_TYPE_BY_KEY, SEVERITY_RANK, type IssueTypeKey, type Severity, type SourceKey } from './catalog';
 import { detectFindings, effectiveAccountStatus, type DetectedFinding, type DetectionResult, type EvidenceItem, type FinanceItem, type ListingIssueItem } from './detectors';
@@ -594,6 +595,7 @@ export async function issueScanJob(ctx: JobContext): Promise<JobBatchResult> {
 	ctx.bump('stores_scanned', scanned.length);
 	await openCases(ctx, scanned, comments);
 	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
+	if (canReadCaseStatus(ctx.cfg)) await refreshCaseStatuses({ storeIds: scanned.map((s) => s.id), limit: ctx.cfg.maxCaseStatusReadsPerRun }, ctx.bump);
 	return batchResult(stores, attempted, ctx.cfg.maxStoresPerRun, ctx.cursor);
 }
 
@@ -615,4 +617,5 @@ export async function scanStoresNow(ctx: JobContext, storeIds: string[]): Promis
 	}
 	await openCases(ctx, scanned, comments);
 	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
+	if (canReadCaseStatus(ctx.cfg)) await refreshCaseStatuses({ storeIds: scanned.map((s) => s.id), limit: ctx.cfg.maxCaseStatusReadsPerRun }, ctx.bump);
 }

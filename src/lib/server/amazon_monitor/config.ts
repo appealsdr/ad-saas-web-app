@@ -73,6 +73,10 @@ export interface MonitorConfig {
 	 * Amazon section of its Case current. Still needs DRY_RUN=false and CUSTOMER_FACING=true.
 	 */
 	syncCaseUpdates: boolean;
+	/** SPAPI_MONITOR_SYNC_CASE_STATUS (default true) — read the Case back (Status, owner, closed) so the admin pages show how it is handled. Read only. */
+	syncCaseStatus: boolean;
+	/** SPAPI_MONITOR_MAX_CASE_STATUS_READS_PER_RUN (default 100). */
+	maxCaseStatusReadsPerRun: number;
 	/** SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN (default 25). */
 	maxCaseUpdatesPerRun: number;
 	/** SPAPI_MONITOR_SYNC_SALESFORCE — push connection status + events to Salesforce (needs DRY_RUN=false). */
@@ -188,6 +192,8 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		createCases: bool(e.SPAPI_MONITOR_CREATE_CASES, false),
 		autoCreateCases: bool(e.SPAPI_MONITOR_AUTO_CREATE_CASES, false),
 		syncCaseUpdates: bool(e.SPAPI_MONITOR_SYNC_CASE_UPDATES, true),
+		syncCaseStatus: bool(e.SPAPI_MONITOR_SYNC_CASE_STATUS, true),
+		maxCaseStatusReadsPerRun: int(e.SPAPI_MONITOR_MAX_CASE_STATUS_READS_PER_RUN, 100, 1, 500),
 		maxCaseUpdatesPerRun: int(e.SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN, 25, 0, 200),
 		syncSalesforce: bool(e.SPAPI_MONITOR_SYNC_SALESFORCE, false),
 		storeAllowlist: allowlist.length ? allowlist : null,

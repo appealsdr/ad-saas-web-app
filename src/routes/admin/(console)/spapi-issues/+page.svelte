@@ -47,7 +47,7 @@
 	<div class="tiles">
 		<div class="tile"><span class="n">{o.waiting}</span><span class="l">Waiting for an admin</span><span class="h">oldest: {hours(o.oldestWaitingHours)}</span></div>
 		<div class="tile"><span class="n" style="color:#b91c1c">{o.bySeverity.critical ?? 0}</span><span class="l">Critical, active</span><span class="h">high: {o.bySeverity.high ?? 0} · medium: {o.bySeverity.medium ?? 0} · low: {o.bySeverity.low ?? 0}</span></div>
-		<div class="tile"><span class="n">{o.synced}</span><span class="l">With a Salesforce Case</span><span class="h">updated in last 24 h: {o.syncedUpdatedLast24h}</span></div>
+		<div class="tile"><span class="n">{o.synced}</span><span class="l">With a Salesforce Case</span><span class="h">updated in last 24 h: {o.syncedUpdatedLast24h}{#if o.closedButActive} · <a href={`/admin/spapi-issues${query({ synced: 'closed' })}`} style="color:#b91c1c">{o.closedButActive} closed, still reported</a>{/if}</span></div>
 		<div class="tile"><span class="n" style={o.syncFailures ? 'color:#b91c1c' : ''}>{o.syncFailures}</span><span class="l">Sync failures</span><span class="h">issues with an error to retry</span></div>
 		<div class="tile"><span class="n">{o.resolved7d}</span><span class="l">Resolved, 7 days</span><span class="h">30 days: {o.resolved30d}</span></div>
 		<div class="tile"><span class="n">{o.stores.connected}</span><span class="l">Stores monitored</span><span class="h">healthy {o.stores.healthy} · degraded {o.stores.degraded} · lost {o.stores.lost}</span></div>
@@ -64,6 +64,12 @@
 					<dt>Over 3 days</dt><dd><strong style={o.ageBuckets.over3d ? 'color:#b91c1c' : ''}>{o.ageBuckets.over3d}</strong></dd>
 					<dt>Average time to Case</dt><dd>{hours(o.avgHoursToSync)} <span class="adm-muted small">(last 90 days)</span></dd>
 				</dl>
+			</div>
+			<div>
+				<h3>Salesforce Cases, by status</h3>
+				{#if o.caseStatuses.length === 0}<p class="adm-null">No Cases yet.</p>{:else}
+					<dl class="adm-kv">{#each o.caseStatuses as c}<dt>{c.status}</dt><dd>{c.n}</dd>{/each}</dl>
+				{/if}
 			</div>
 			<div>
 				<h3>Most common, active</h3>
@@ -99,7 +105,7 @@
 				<select name="type"><option value="">Any</option>{#each data.options.types as t}<option value={t.key} selected={f.type === t.key}>{t.label}</option>{/each}</select>
 			</label>
 			<label>Salesforce
-				<select name="synced"><option value="">Any</option><option value="yes" selected={f.synced === 'yes'}>Has a Case</option><option value="no" selected={f.synced === 'no'}>Not synced</option></select>
+				<select name="synced"><option value="">Any</option><option value="yes" selected={f.synced === 'yes'}>Has a Case</option><option value="no" selected={f.synced === 'no'}>Not synced</option><option value="closed" selected={f.synced === 'closed'}>Case closed, issue still reported</option></select>
 			</label>
 			{#if f.storeId}<input type="hidden" name="store" value={f.storeId} />{/if}
 			<button class="adm-btn" type="submit">Filter</button>
@@ -116,7 +122,7 @@
 						<td><a href={`/admin/accounts/${r.account_id}/spapi?store=${r.store_id}`}>{r.store_name}</a></td>
 						<td><span class="pill" style="background:{tone(r.severity)[0]};color:{tone(r.severity)[1]}">{r.severity}</span></td>
 						<td title={STATUS_HELP[r.status] ?? ''}>{r.status.replace('_', ' ')}{#if r.resolved_at}<div class="adm-muted small">{when(r.resolved_at)}</div>{/if}</td>
-						<td>{#if r.sfdc_case_id}<span class="adm-mono small">{r.sfdc_case_id}</span>{:else}<span class="adm-muted">not synced</span>{/if}{#if r.last_case_error}<div class="small err">error: {r.last_case_error}</div>{/if}</td>
+						<td>{#if r.sfdc_case_id}<span class="adm-mono small">{r.sfdc_case_id}</span>{#if r.sf_case_status}<div class="small" style={r.sf_case_closed && r.status !== 'resolved' ? 'color:#b91c1c' : ''}>{r.sf_case_status}{r.sf_case_closed ? ' (closed)' : ''}</div>{/if}{:else}<span class="adm-muted">not synced</span>{/if}{#if r.last_case_error}<div class="small err">error: {r.last_case_error}</div>{/if}</td>
 						<td>{r.occurrences}×</td>
 						<td class="small">{when(r.first_seen_at)}<br />{when(r.last_seen_at)}</td>
 					</tr>

@@ -118,6 +118,10 @@ After the scan records a **blocked listing**, it looks up each affected SKU (up 
 - **Account Health issues** (at risk, deactivated, FBA / FBM suspension) are explained from data the monitor already saved, so they need no extra Amazon call or role: the status changes (from status-change notifications and from differences between saved reports), the rating's movement over the saved reports (up to 45 days), the score by report, and the metrics Amazon currently rates bad (order defect, late shipment, cancellation, tracking, on-time delivery and policy counts, each with its target). It is rebuilt when a new report or status change arrives. A real-time account lookup (`getAccount`) is not used yet.
 - The response fields were written from Amazon's documented shapes and are read defensively; confirm them once against a real seller account.
 
+### Reading the Case back (what technicians did)
+
+For every issue that has a Salesforce Case, the scan reads the Case (read only, one query per 100 Cases, at most every 30 minutes per issue) and keeps its **Status, owner, whether it is closed and when, and when it last changed** on the issue (migration `056`). The issue page and list show them, the overview shows a Cases-by-status table, and a Case **closed while Amazon still reports the issue** is flagged in red and has its own list filter. Changes (status, closed, reopened, owner) are written to the issue's history. The first read is only a baseline, and a Case that cannot be found is recorded once. `SPAPI_MONITOR_SYNC_CASE_STATUS=false` turns it off; `SPAPI_MONITOR_MAX_CASE_STATUS_READS_PER_RUN` (default 100) limits a run. An admin can read one Case immediately with "Read Case status now". Nothing is written to Salesforce.
+
 ### Syncing an issue to Salesforce (admin)
 
 Review an issue under **Admin → SP-API Issues**, use **Preview what would be sent**, then **Sync to Salesforce** (platform admin, fresh MFA, audited).
