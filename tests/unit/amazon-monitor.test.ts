@@ -471,3 +471,90 @@ describe('history migration', () => {
 		expect(sqlText).not.toMatch(/ALTER TABLE|DROP |DELETE FROM|UPDATE /i);
 	});
 });
+
+// ─── Admin sync: Case description block and switches ──────────────────────
+
+import { ADMIN_SYNC_CASE_ORIGIN, MONITOR_BLOCK_END, MONITOR_BLOCK_START, buildMonitorBlock, contentHash, mergeMonitorBlock } from '$lib/server/amazon_monitor/case-builder';
+import { adminSyncBlockedReason, canAdminSyncCases, canUpdateSyncedCases } from '$lib/server/amazon_monitor/config';
+
+const LIVE_ENV = { SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CUSTOMER_FACING: 'true', SPAPI_MONITOR_CREATE_CASES: 'true' };
+function syncCtx(over: Partial<CaseContext> = {}): CaseContext {
+	return {
+		finding: { id: 'f1', issueType: 'ODR', severity: 'high', confidence: 'high', title: 'US ODR 1.50%', firstSeenAt: '2026-11-20T00:00:00Z', lastSeenAt: '2026-11-20T01:00:00Z', evidence: { summary: 'ODR 1.50%', items: [] }, sources: ['REPORT_SELLER_PERFORMANCE'] },
+		store: { id: 's1', name: 'Store', sellerId: 'A1', marketplaces: 'US', sfdcStoreId: 'a0X', sfdcAccountId: '001', sfdcContactId: null },
+		health: { spapiHealth: 'healthy', spapiCheckedAt: '2026-11-20T01:00:00Z', spnHealth: 'active', accountStatus: 'NORMAL', ahrScore: 300 },
+		performance: null, otherFindings: [], recordTypeId: null, caseOrigin: ADMIN_SYNC_CASE_ORIGIN, openedBy: 'an Appeals Doctor admin', ...over
+	};
+}
+
+describe('admin sync switches', () => {
+	it('is blocked by default, with the reason in plain words', () => {
+		const c = parseMonitorConfig({});
+		expect(canAdminSyncCases(c)).toBe(false);
+		expect(adminSyncBlockedReason(c)).toMatch(/Monitoring is off/);
+		expect(adminSyncBlockedReason(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true' }))).toMatch(/Dry run/);
+		expect(adminSyncBlockedReason(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false' }))).toMatch(/Customer-facing/);
+		expect(adminSyncBlockedReason(parseMonitorConfig({ SPAPI_MONITOR_ENABLED: 'true', SPAPI_MONITOR_DRY_RUN: 'false', SPAPI_MONITOR_CUSTOMER_FACING: 'true' }))).toMatch(/Case creation/);
+	});
+	it('needs every switch; the scan does not open Cases by itself unless asked', () => {
+		const c = parseMonitorConfig(LIVE_ENV);
+		expect(canAdminSyncCases(c)).toBe(true);
+		expect(adminSyncBlockedReason(c)).toBeNull();
+		expect(c.autoCreateCases).toBe(false);
+		expect(parseMonitorConfig({ ...LIVE_ENV, SPAPI_MONITOR_AUTO_CREATE_CASES: 'true' }).autoCreateCases).toBe(true);
+	});
+	it('updating synced Cases is on by default but still needs dry run off and customer-facing on', () => {
+		expect(parseMonitorConfig({}).syncCaseUpdates).toBe(true);
+		expect(canUpdateSyncedCases(parseMonitorConfig({}))).toBe(false);
+		expect(canUpdateSyncedCases(parseMonitorConfig(LIVE_ENV))).toBe(true);
+		expect(canUpdateSyncedCases(parseMonitorConfig({ ...LIVE_ENV, SPAPI_MONITOR_SYNC_CASE_UPDATES: 'false' }))).toBe(false);
+	});
+	it('every Case from the admin sync uses the agreed Origin', () => {
+		expect(ADMIN_SYNC_CASE_ORIGIN).toBe('WebApp-Api-Salesforce');
+		expect(buildCasePayload(syncCtx())).toMatchObject({ Origin: 'WebApp-Api-Salesforce' });
+	});
+});
+
+describe('Case description: monitor block', () => {
+	const block = buildMonitorBlock(syncCtx());
+	it('is wrapped in markers and says an admin sent it', () => {
+		expect(block.startsWith(MONITOR_BLOCK_START)).toBe(true);
+		expect(block.endsWith(MONITOR_BLOCK_END)).toBe(true);
+		expect(block).toContain('Sent to Salesforce by an Appeals Doctor admin');
+	});
+	it('replaces the old block and keeps what people wrote above and below it', () => {
+		const current = `Notes first.\n\n${MONITOR_BLOCK_START}\nold\n${MONITOR_BLOCK_END}\nNotes after.`;
+		const merged = mergeMonitorBlock(current, block);
+		expect(merged.startsWith('Notes first.')).toBe(true);
+		expect(merged.endsWith('Notes after.')).toBe(true);
+		expect(merged).not.toContain('\nold\n');
+		expect(merged.match(new RegExp(MONITOR_BLOCK_START.replace(/[()]/g, '\\$&'), 'g'))).toHaveLength(1);
+	});
+	it('appends below a person\'s text when the markers were removed, and fills an empty description', () => {
+		expect(mergeMonitorBlock('Only my notes', block)).toBe(`Only my notes\n\n${block}`);
+		expect(mergeMonitorBlock(null, block)).toBe(block);
+	});
+	it('never exceeds the Salesforce limit and never cuts a person\'s text', () => {
+		const huge = `${'x'.repeat(40_000)}`;
+		const merged = mergeMonitorBlock(`${MONITOR_BLOCK_START}\nold\n${MONITOR_BLOCK_END}`, `${MONITOR_BLOCK_START}\n${huge}\n${MONITOR_BLOCK_END}`, 32_000);
+		expect(merged.length).toBeLessThanOrEqual(32_000);
+		expect(merged.endsWith(MONITOR_BLOCK_END)).toBe(true);
+		const mine = 'n'.repeat(31_900);
+		expect(mergeMonitorBlock(mine, block, 32_000)).toBe(mine);
+	});
+	it('the fingerprint ignores "last seen" and connection-check times but changes with real content', () => {
+		const base = contentHash(syncCtx());
+		expect(contentHash(syncCtx({ finding: { ...syncCtx().finding, lastSeenAt: '2026-12-01T00:00:00Z' }, health: { ...syncCtx().health!, spapiCheckedAt: '2026-12-01T00:00:00Z' } }))).toBe(base);
+		expect(contentHash(syncCtx({ finding: { ...syncCtx().finding, severity: 'critical' } }))).not.toBe(base);
+		expect(contentHash(syncCtx({ resolvedAt: '2026-11-25T00:00:00Z' }))).not.toBe(base);
+	});
+	it('shows the reason, the references and the history when given', () => {
+		const text = buildMonitorBlock(syncCtx({
+			reason: { rule: 'odr_above_target', detail: 'ODR is above target.', observed: 0.015, threshold: 0.01 },
+			reference: { mainLink: { label: 'SC', url: 'https://sellercentral.amazon.com/' }, directLinks: [], steps: ['Open Account Health'], notes: ['Check the window'], verified: false },
+			history: [{ at: '2026-11-20T00:00:00Z', label: 'Detected', detail: 'first' }],
+			resolvedAt: '2026-11-25T00:00:00Z'
+		}));
+		for (const part of ['Why it was found:', 'ODR is above target.', 'Where to look in Amazon:', '1. Open Account Health', 'Recent history:', 'AMAZON NO LONGER REPORTS THIS']) expect(text).toContain(part);
+	});
+});

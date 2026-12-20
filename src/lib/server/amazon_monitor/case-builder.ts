@@ -14,6 +14,15 @@ import type { EvidenceItem } from './detectors';
 import { POLICY_LABELS, type PerformanceSnapshot } from './performance';
 import { SF_CASE_FIELDS, SF_COMMENT_MAX, SF_DESCRIPTION_MAX, SF_EVIDENCE_MAX } from './sf-schema';
 import { marketplaceIdToCode } from '../spapi_reports';
+import { createHash } from 'node:crypto';
+import type { IssueReference } from './references';
+
+/** Case.Origin for every Case the admin sync creates. The picklist value must exist in Salesforce. */
+export const ADMIN_SYNC_CASE_ORIGIN = 'WebApp-Api-Salesforce';
+
+/** The part of a Case description the monitor owns and rewrites; everything outside it belongs to people. */
+export const MONITOR_BLOCK_START = '===== Amazon monitor (updated automatically — write your notes outside these lines) =====';
+export const MONITOR_BLOCK_END = '===== end Amazon monitor =====';
 
 export interface CaseContext {
 	finding: {
@@ -47,6 +56,16 @@ export interface CaseContext {
 	otherFindings: { issueType: IssueTypeKey; title: string; status: string; sfdcCaseId: string | null }[];
 	recordTypeId: string | null;
 	caseOrigin: string | null;
+	/** Who sent it, e.g. "admin Jane": shown in the first line instead of "Opened automatically". */
+	openedBy?: string | null;
+	/** Why the issue was raised (rule, detail, observed value, threshold). */
+	reason?: { rule: string; detail: string; observed?: unknown; threshold?: unknown } | null;
+	/** Amazon status of the issue: set when Amazon no longer reports it. */
+	resolvedAt?: string | null;
+	/** Quick links, steps and notes for the technician. */
+	reference?: IssueReference | null;
+	/** Latest history lines, newest first. */
+	history?: { at: string; label: string; detail: string | null }[];
 }
 
 const PRIORITY: Record<Severity, string> = { critical: 'High', high: 'High', medium: 'Medium', low: 'Low' };
@@ -85,12 +104,12 @@ export function performanceLines(perf: PerformanceSnapshot | null): string[] {
 	return lines;
 }
 
-export function buildCaseDescription(ctx: CaseContext): string {
+function descriptionLines(ctx: CaseContext): string[] {
 	const def = issueType(ctx.finding.issueType);
 	const ev = ctx.finding.evidence;
 	const items = ev.items ?? [];
 	const lines: string[] = [
-		'Opened automatically by the Amazon account monitor (SP-API).',
+		ctx.openedBy ? `Sent to Salesforce by ${ctx.openedBy} from the Amazon account monitor (SP-API).` : 'Opened automatically by the Amazon account monitor (SP-API).',
 		'',
 		`Issue: ${def.label}`,
 		`Severity: ${ctx.finding.severity} · Confidence: ${ctx.finding.confidence}`,
@@ -98,7 +117,12 @@ export function buildCaseDescription(ctx: CaseContext): string {
 		`First detected: ${ctx.finding.firstSeenAt} · Last seen: ${ctx.finding.lastSeenAt}`
 	];
 	if (ev.expediteBy) lines.push(`EXPEDITE: 48-hour appeal window ends ${ev.expediteBy}`);
+	if (ctx.resolvedAt) lines.push(`AMAZON NO LONGER REPORTS THIS (since ${ctx.resolvedAt}). Verify, then close the case if the work is complete.`);
 	lines.push('', 'What Amazon reported:', ev.summary ?? ctx.finding.title);
+	if (ctx.reason) {
+		lines.push('', 'Why it was found:', ctx.reason.detail);
+		if (ctx.reason.observed !== undefined && ctx.reason.observed !== null) lines.push(`Observed: ${typeof ctx.reason.observed === 'object' ? JSON.stringify(ctx.reason.observed) : String(ctx.reason.observed)} · Threshold: ${ctx.reason.threshold === undefined || ctx.reason.threshold === null ? 'n/a' : typeof ctx.reason.threshold === 'object' ? JSON.stringify(ctx.reason.threshold) : String(ctx.reason.threshold)}`);
+	}
 
 	if (items.length) {
 		lines.push('', `Items (${items.length}${typeof ev.itemsTotal === 'number' && ev.itemsTotal > items.length ? ` of ${ev.itemsTotal}` : ''}):`);
@@ -124,8 +148,74 @@ export function buildCaseDescription(ctx: CaseContext): string {
 	lines.push('', `How it was detected: ${def.detect}`);
 	lines.push(`Sources: ${ctx.finding.sources.map((s) => SOURCES[s]?.label ?? s).join(', ')}`);
 	if (def.gaps) lines.push(`Limits: ${def.gaps}`);
+	if (ctx.reference) {
+		lines.push('', 'Where to look in Amazon:', ctx.reference.mainLink.url);
+		for (const l of ctx.reference.directLinks) lines.push(`${l.label}: ${l.url}`);
+		ctx.reference.steps.forEach((st, n) => lines.push(`${n + 1}. ${st}`));
+		for (const n of ctx.reference.notes) lines.push(`- ${n}`);
+	}
+	if (ctx.history?.length) {
+		lines.push('', 'Recent history:');
+		for (const h of ctx.history.slice(0, 10)) lines.push(`• ${h.at} — ${h.label}${h.detail ? `: ${h.detail}` : ''}`);
+	}
 	lines.push(`Monitor finding id: ${ctx.finding.id}`);
-	return clip(lines.join('\n'), SF_DESCRIPTION_MAX);
+	return lines;
+}
+
+export function buildCaseDescription(ctx: CaseContext): string {
+	return clip(descriptionLines(ctx).join('\n'), SF_DESCRIPTION_MAX);
+}
+
+/** The text between the monitor markers, for a Case description. */
+export function buildMonitorBlock(ctx: CaseContext): string {
+	const body = descriptionLines(ctx).join('\n');
+	return `${MONITOR_BLOCK_START}\n${clip(body, SF_DESCRIPTION_MAX - 400)}\n${MONITOR_BLOCK_END}`;
+}
+
+/**
+ * Put a new monitor block into a Case description without touching what people
+ * wrote. Replaces the old block; if there is none (a person deleted the
+ * markers) the block is appended below their text. Always within the Salesforce limit.
+ */
+export function mergeMonitorBlock(current: string | null | undefined, block: string, max = SF_DESCRIPTION_MAX): string {
+	const text = current ?? '';
+	const start = text.indexOf(MONITOR_BLOCK_START);
+	const end = start >= 0 ? text.indexOf(MONITOR_BLOCK_END, start) : -1;
+	let before = text;
+	let after = '';
+	if (start >= 0 && end >= 0) {
+		before = text.slice(0, start);
+		after = text.slice(end + MONITOR_BLOCK_END.length);
+	} else if (text.trim()) {
+		before = `${text.replace(/\s+$/, '')}\n\n`;
+	} else {
+		before = '';
+	}
+	const room = max - before.length - after.length;
+	if (room < 500) return text.length <= max ? text : clip(text, max); // people's text fills the field: leave it alone
+	return `${before}${block.length <= room ? block : `${block.slice(0, room - MONITOR_BLOCK_END.length - 2)}\n${MONITOR_BLOCK_END}`}${after}`;
+}
+
+/**
+ * A fingerprint of what the Case should say. "Last seen" and "connection checked"
+ * change every hour without meaning anything, so they are left out: an issue that
+ * did not really change sends nothing.
+ */
+export function contentHash(ctx: CaseContext): string {
+	const stable: CaseContext = {
+		...ctx,
+		finding: { ...ctx.finding, lastSeenAt: '' },
+		health: ctx.health ? { ...ctx.health, spapiCheckedAt: null } : null,
+		history: undefined
+	};
+	return createHash('sha256').update(buildMonitorBlock(stable)).digest('hex').slice(0, 32);
+}
+
+/** Comment that tells people the Amazon section changed (Salesforce notifies on comments, not on edits). */
+export function buildUpdateComment(issue: IssueTypeKey, title: string, changes: string[]): string {
+	const lines = [`Amazon account monitor updated the Amazon section of this case — ${issueType(issue).label}.`, title];
+	for (const c of changes.slice(0, 10)) lines.push(`• ${c}`);
+	return clip(lines.join('\n'), SF_COMMENT_MAX);
 }
 
 export function buildCasePayload(ctx: CaseContext): Record<string, unknown> {

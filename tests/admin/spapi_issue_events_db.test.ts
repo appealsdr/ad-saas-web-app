@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { sql } from '$lib/server/db';
-import { hasDb, makeAccount } from '../setup/db';
+import { hasDb, makeAccount, uniq } from '../setup/db';
 import { runMonitorJob } from '$lib/server/amazon_monitor';
 import { issueDetail, issueOverview, listIssues, parseIssueFilters } from '$lib/server/amazon_monitor/issue-admin';
 import { normalizePerformanceReport } from '$lib/server/amazon_monitor/performance';
@@ -44,7 +44,7 @@ d('spapi issue history and admin read model (db)', () => {
 	let storeId = '';
 
 	beforeAll(async () => {
-		const acct = await makeAccount({ sfdc: '001EVT' });
+		const acct = await makeAccount({ sfdc: `001EVT${uniq()}` });
 		const [s] = await sql<{ id: string }[]>`
 			INSERT INTO stores (account_id, name, marketplaces, seller_id, spapi_status, spapi_refresh_token, spapi_access_token,
 			                    spapi_access_token_expires_at, spapi_connected_seller_id, spapi_connected_at)
@@ -99,7 +99,6 @@ d('spapi issue history and admin read model (db)', () => {
 	it('the admin read model lists, filters and explains an issue', async () => {
 		const o = await issueOverview();
 		expect(o.waiting).toBeGreaterThan(0);
-		expect(o.synced).toBe(0);
 
 		const list = await listIssues(parseIssueFilters(new URLSearchParams({ store: storeId, type: 'ODR' })));
 		expect(list.rows).toHaveLength(1);

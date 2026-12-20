@@ -63,6 +63,18 @@ export interface MonitorConfig {
 	/** SPAPI_MONITOR_CUSTOMER_FACING — off = results stay in the monitor's own tables, for the admin panel only. */
 	customerFacing: boolean;
 	createCases: boolean;
+	/**
+	 * SPAPI_MONITOR_AUTO_CREATE_CASES (default false) — the scan may open Cases by itself.
+	 * Off = Cases are opened only when an admin syncs an issue from the SP-API Issues page.
+	 */
+	autoCreateCases: boolean;
+	/**
+	 * SPAPI_MONITOR_SYNC_CASE_UPDATES (default true) — after an admin synced an issue, keep the
+	 * Amazon section of its Case current. Still needs DRY_RUN=false and CUSTOMER_FACING=true.
+	 */
+	syncCaseUpdates: boolean;
+	/** SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN (default 25). */
+	maxCaseUpdatesPerRun: number;
 	/** SPAPI_MONITOR_SYNC_SALESFORCE — push connection status + events to Salesforce (needs DRY_RUN=false). */
 	syncSalesforce: boolean;
 	/** SPAPI_MONITOR_STORE_ALLOWLIST — comma-separated local store ids; when set, ONLY these stores are processed. */
@@ -164,6 +176,9 @@ export function parseMonitorConfig(e: EnvLike): MonitorConfig {
 		dryRun: bool(e.SPAPI_MONITOR_DRY_RUN, true),
 		customerFacing: bool(e.SPAPI_MONITOR_CUSTOMER_FACING, false),
 		createCases: bool(e.SPAPI_MONITOR_CREATE_CASES, false),
+		autoCreateCases: bool(e.SPAPI_MONITOR_AUTO_CREATE_CASES, false),
+		syncCaseUpdates: bool(e.SPAPI_MONITOR_SYNC_CASE_UPDATES, true),
+		maxCaseUpdatesPerRun: int(e.SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN, 25, 0, 200),
 		syncSalesforce: bool(e.SPAPI_MONITOR_SYNC_SALESFORCE, false),
 		storeAllowlist: allowlist.length ? allowlist : null,
 		maxCasesPerRun: int(e.SPAPI_MONITOR_MAX_CASES_PER_RUN, 10, 0, 200),
@@ -273,4 +288,23 @@ export function spnDestinationFor(spn: SpnConfig, type: string): string | null {
 	const def = SPN_TYPES[type];
 	if (!def) return null;
 	return def.destination === 'SQS' ? spn.sqsDestinationId : spn.eventBridgeDestinationId;
+}
+
+/** An admin may sync an issue to a new Salesforce Case from the admin pages. */
+export function canAdminSyncCases(cfg: MonitorConfig): boolean {
+	return canCreateCases(cfg);
+}
+
+/** The scan may keep the Case of an admin-synced issue current. */
+export function canUpdateSyncedCases(cfg: MonitorConfig): boolean {
+	return canWriteSalesforce(cfg) && cfg.syncCaseUpdates;
+}
+
+/** Why the sync button is unavailable, in plain words; null when it is available. */
+export function adminSyncBlockedReason(cfg: MonitorConfig): string | null {
+	if (!cfg.enabled) return 'Monitoring is off (SPAPI_MONITOR_ENABLED).';
+	if (cfg.dryRun) return 'Dry run is on (SPAPI_MONITOR_DRY_RUN), so nothing is written to Salesforce.';
+	if (!cfg.customerFacing) return 'Customer-facing mode is off (SPAPI_MONITOR_CUSTOMER_FACING). Cases appear in the customer Cases tab, so this stays blocked until you turn it on.';
+	if (!cfg.createCases) return 'Case creation is off (SPAPI_MONITOR_CREATE_CASES).';
+	return null;
 }

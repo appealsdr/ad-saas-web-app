@@ -93,6 +93,16 @@ The panel shows the newest entries only (100 findings, 200 changes, 50 connectio
 - `SPAPI_MONITOR_MARKETPLACES` (default `US`) limits what the scan reads and records. Reports, listing scans, participations and findings for other marketplaces are skipped. Widen it by adding codes, for example `US,CA`.
 - `spapi_issue_events` (migration 054) keeps every change to an issue, append-only: detected, severity changed, escalated, evidence added, resolved. Each event carries the reason (rule, observed value, threshold) and the source (Amazon source names, the job run). A re-sighting that changed nothing writes no event.
 
+### Syncing an issue to Salesforce (admin)
+
+Review an issue under **Admin → SP-API Issues**, use **Preview what would be sent**, then **Sync to Salesforce** (platform admin, fresh MFA, audited).
+
+- It creates a Case with `Origin = WebApp-Api-Salesforce` (that picklist value must exist in Salesforce). If an open Case for the same store and issue exists, the issue is linked to it and its description is not touched.
+- It is blocked until `SPAPI_MONITOR_ENABLED=true`, `SPAPI_MONITOR_DRY_RUN=false`, `SPAPI_MONITOR_CUSTOMER_FACING=true` and `SPAPI_MONITOR_CREATE_CASES=true`, because customers see Cases. The page says which switch is missing. Preview works at any time.
+- After the first sync, each scan keeps the Case current (`SPAPI_MONITOR_SYNC_CASE_UPDATES`, default on; at most `SPAPI_MONITOR_MAX_CASE_UPDATES_PER_RUN`, default 25). Only the block between the "Amazon monitor" marker lines in the Description is rewritten; text people write elsewhere, Priority and Status are never changed. An unchanged issue sends nothing, and a closed Case is left alone. A comment is added when severity, status or the summary changes. When Amazon stops reporting the issue the block says so, and a comment asks a person to verify and close the Case.
+- The scan no longer opens Cases by itself. Set `SPAPI_MONITOR_AUTO_CREATE_CASES=true` to bring that back (still needs the four switches above).
+- Migration 055 adds `sf_sync_origin`, `sf_synced_by`, `sf_synced_at`, `sf_last_hash`, `sf_last_sent_at` and `sf_update_error` to `spapi_issue_findings`.
+
 ## 6. Limits to keep in mind
 
 - The first check requests the Account Health report. A later check, usually minutes later, collects it.

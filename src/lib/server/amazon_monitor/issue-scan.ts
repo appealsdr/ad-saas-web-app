@@ -34,6 +34,7 @@ import { changed, diffListings, diffParticipations, diffPerformance, recordChang
 import { marketplaceIdsForCodes } from '../spapi_reports';
 import { getCaseCustomRecordTypeId } from '../salesforce/service-cases';
 import { canCreateCases, storeAllowed } from './config';
+import { refreshSyncedCases } from './issue-sync';
 import { issueType, ISSUE_TYPE_BY_KEY, SEVERITY_RANK, type IssueTypeKey, type Severity, type SourceKey } from './catalog';
 import { detectFindings, effectiveAccountStatus, type DetectedFinding, type DetectionResult, type EvidenceItem, type FinanceItem, type ListingIssueItem } from './detectors';
 import { diffIssue, reasonOf, recordIssueEvents, sourceRefOf } from './issue-events';
@@ -494,6 +495,13 @@ async function createCasesLocked(
 	const storeIds = stores.map((s) => s.id);
 	await flushComments(ctx, comments);
 
+	// Cases are opened by an admin from the SP-API Issues page unless auto-creation is switched on.
+	if (!ctx.cfg.autoCreateCases) {
+		ctx.bump('cases_would_create', open.length);
+		for (const f of open.slice(0, 25)) ctx.note('would_create', `${issueType(f.issue_type).label}: ${f.title}`);
+		return;
+	}
+
 	const daily = await sql<{ store_id: string; n: number }[]>`
 		SELECT store_id, count(*)::int AS n FROM spapi_issue_findings
 		WHERE store_id = ANY(${storeIds}::uuid[]) AND case_created_at > now() - interval '24 hours' GROUP BY store_id
@@ -583,6 +591,7 @@ export async function issueScanJob(ctx: JobContext): Promise<JobBatchResult> {
 	}
 	ctx.bump('stores_scanned', scanned.length);
 	await openCases(ctx, scanned, comments);
+	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
 	return batchResult(stores, attempted, ctx.cfg.maxStoresPerRun, ctx.cursor);
 }
 
@@ -603,4 +612,5 @@ export async function scanStoresNow(ctx: JobContext, storeIds: string[]): Promis
 		}
 	}
 	await openCases(ctx, scanned, comments);
+	await refreshSyncedCases(scanned.map((s) => s.id), ctx.cfg.maxCaseUpdatesPerRun, ctx.bump, ctx.cfg);
 }

@@ -150,7 +150,10 @@ export interface IssueEventRow {
 }
 
 export interface IssueDetail {
-	issue: IssueRow & { summary: string | null; evidence: unknown; sources: string[]; case_created_at: Date | null; case_attempts: number; account_name: string | null };
+	issue: IssueRow & {
+		summary: string | null; evidence: unknown; sources: string[]; case_created_at: Date | null; case_attempts: number; account_name: string | null;
+		sf_sync_origin: string | null; sf_synced_by: string | null; sf_synced_at: Date | null; sf_last_sent_at: Date | null; sf_update_error: string | null;
+	};
 	events: IssueEventRow[];
 	reference: IssueReference;
 	related: { id: string; title: string; status: string; severity: string }[];
@@ -158,10 +161,14 @@ export interface IssueDetail {
 
 export async function issueDetail(id: string): Promise<IssueDetail | null> {
 	if (!UUID.test(id)) return null;
-	const [row] = await sql<(Omit<IssueRow, 'type_label'> & { summary: string | null; evidence: unknown; sources: string[]; case_created_at: Date | null; case_attempts: number; account_name: string | null })[]>`
+	const [row] = await sql<(Omit<IssueRow, 'type_label'> & {
+		summary: string | null; evidence: unknown; sources: string[]; case_created_at: Date | null; case_attempts: number; account_name: string | null;
+		sf_sync_origin: string | null; sf_synced_by: string | null; sf_synced_at: Date | null; sf_last_sent_at: Date | null; sf_update_error: string | null;
+	})[]>`
 		SELECT f.id, f.store_id, s.name AS store_name, s.account_id, a.name AS account_name, f.issue_type, f.severity, f.confidence, f.status,
 		       f.title, f.summary, f.evidence, f.sources, f.occurrences, f.first_seen_at, f.last_seen_at, f.resolved_at,
-		       f.sfdc_case_id, f.last_case_error, f.case_created_at, f.case_attempts
+		       f.sfdc_case_id, f.last_case_error, f.case_created_at, f.case_attempts,
+		       f.sf_sync_origin, f.sf_synced_by, f.sf_synced_at, f.sf_last_sent_at, f.sf_update_error
 		FROM spapi_issue_findings f JOIN stores s ON s.id = f.store_id LEFT JOIN accounts a ON a.id = s.account_id
 		WHERE f.id = ${id}
 	`;

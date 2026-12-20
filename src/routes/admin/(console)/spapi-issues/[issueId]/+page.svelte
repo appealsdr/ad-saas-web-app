@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { useAdminTime } from '$lib/admin/tz';
-	import type { PageData } from './$types';
+	import type { ActionData, PageData } from './$types';
 	export let data: PageData;
+	export let form: ActionData;
 	const { fmt } = useAdminTime();
 
 	$: when = (v: Date | string | null | undefined) => (v ? $fmt(v) : '—');
@@ -19,6 +21,16 @@
 		sf_error: 'Salesforce error', enriched: 'Extra detail collected', note: 'Note'
 	};
 	const show = (v: unknown) => (v === null || v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v));
+	let busy = false;
+	$: sync = data.sync;
+	$: preview = data.preview;
+	$: problem = form && 'error' in form ? String(form.error) : null;
+	$: done = form && 'done' in form ? String(form.done) : null;
+	$: synced = !!i.sfdc_case_id;
+	$: canSync = !synced && ['open', 'review'].includes(i.status);
+	const DONE: Record<string, string> = {
+		'spapi.issue.sync': 'Sent to Salesforce.', 'spapi.issue.refresh': 'Salesforce Case updated.', 'spapi.issue.suppress': 'Issue suppressed.', 'spapi.issue.restore': 'Issue moved back to review.'
+	};
 	const actorLabel = (a: string) => (a.startsWith('admin:') ? `admin ${a.slice(6)}` : a);
 </script>
 
@@ -37,6 +49,55 @@
 		<dt>Salesforce</dt><dd>{#if i.sfdc_case_id}Case <span class="adm-mono">{i.sfdc_case_id}</span>{#if i.case_created_at} · created {when(i.case_created_at)}{/if}{:else}<span class="adm-muted">Not synced.</span>{/if}{#if i.last_case_error}<div class="err small">Last error: {i.last_case_error} ({i.case_attempts} attempt(s))</div>{/if}</dd>
 		<dt>Data from</dt><dd>{i.sources.join(', ') || '—'}</dd>
 	</dl>
+</div>
+
+
+<div class="adm-card">
+	<h2>Salesforce</h2>
+	{#if problem}<div class="adm-alert" role="alert">{problem}</div>{/if}
+	{#if done}<div class="ok" role="status">{DONE[done] ?? 'Done.'}</div>{/if}
+	{#if synced}
+		<p>Case <span class="adm-mono">{i.sfdc_case_id}</span>
+			{#if i.sf_sync_origin === 'admin'}· sent by an admin {when(i.sf_synced_at)}. The Amazon section of the Case is kept current automatically{sync.updatesOn ? '' : ' (currently switched off)'}.{:else if i.status === 'linked_existing'}· linked to a Case that already existed. Its description is not changed.{:else}· opened by the scan.{/if}
+		</p>
+		{#if i.sf_last_sent_at}<p class="small adm-muted">Last update sent {when(i.sf_last_sent_at)}.</p>{/if}
+		{#if i.sf_update_error}<p class="err small">Last update problem: {i.sf_update_error}</p>{/if}
+		{#if i.sf_sync_origin === 'admin' && sync.canAct}
+			<form method="POST" action="?/refresh" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
+				<button class="adm-btn" disabled={busy || !!sync.blocked && !sync.updatesOn}>Update the Case now</button>
+			</form>
+		{/if}
+	{:else}
+		{#if sync.blocked}<p class="small"><strong>Sending is blocked:</strong> {sync.blocked}</p>{/if}
+		<p class="small adm-muted">Syncing creates a Salesforce Case that the customer can see in their Cases tab, with Origin <span class="adm-mono">WebApp-Api-Salesforce</span>. Check the preview first.</p>
+		<div class="actions">
+			<a class="adm-btn secondary" href="?preview=1">Preview what would be sent</a>
+			{#if sync.canAct && canSync}
+				<form method="POST" action="?/sync" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
+					<button class="adm-btn" disabled={busy || !!sync.blocked}>Sync to Salesforce</button>
+				</form>
+				<form method="POST" action="?/suppress" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
+					<button class="adm-btn secondary" disabled={busy}>Not an issue: suppress</button>
+				</form>
+			{:else if sync.canAct && i.status === 'suppressed'}
+				<form method="POST" action="?/restore" use:enhance={() => { busy = true; return async ({ update }) => { await update(); busy = false; }; }}>
+					<button class="adm-btn secondary" disabled={busy}>Move back to review</button>
+				</form>
+			{/if}
+		</div>
+		{#if !sync.canAct}<p class="small adm-muted">Your role can read this page but not send anything.</p>{/if}
+	{/if}
+	{#if i.last_case_error}<p class="err small">Last Case error: {i.last_case_error} ({i.case_attempts} attempt(s))</p>{/if}
+	{#if preview}
+		<h3>Preview</h3>
+		{#if preview.unlinked}<p class="err small">{preview.unlinked}</p>{/if}
+		<dl class="adm-kv">
+			<dt>Subject</dt><dd>{preview.subject}</dd>
+			<dt>Origin</dt><dd class="adm-mono">{preview.origin}</dd>
+			<dt>Priority</dt><dd>{preview.priority}</dd>
+		</dl>
+		<pre class="adm-pre">{preview.description}</pre>
+	{/if}
 </div>
 
 <div class="adm-card">
@@ -94,6 +155,9 @@
 	.small { font-size: 12px; }
 	.err { color: #b91c1c; }
 	h3 { font-size: 13px; margin: 12px 0 6px; }
+	.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+	.ok { background: #DCFCE7; color: #166534; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
+	.secondary { background: #fff; border: 1.5px solid var(--grey-line); }
 	.steps { margin: 0; padding-left: 20px; font-size: 13px; display: grid; gap: 4px; }
 	.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 	.timeline li { border-left: 3px solid var(--grey-line); padding-left: 12px; }
