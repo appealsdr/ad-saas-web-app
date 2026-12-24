@@ -19,6 +19,8 @@ export interface NotificationsState {
 	total: number;
 	/** Unread App Messages (Account + Store + Case) — drives the Messages tab badge. */
 	messages: number;
+	/** Unread App Messages per level — drives the Accounts, Stores and Cases badges. */
+	unread: { account: number; store: number; case: number };
 	/** Items that arrived since the page was opened, each shown as a toast until dismissed. */
 	popup: NotificationItem[];
 	/** True only until the first load finishes; background refreshes are silent. */
@@ -32,6 +34,7 @@ export const notifications = writable<NotificationsState>({
 	items: [],
 	total: 0,
 	messages: 0,
+	unread: { account: 0, store: 0, case: 0 },
 	popup: [],
 	loading: true,
 	error: false
@@ -67,6 +70,7 @@ async function load(): Promise<void> {
 			items,
 			total: data.total ?? items.length,
 			messages: data.messages ?? 0,
+			unread: data.unread ?? { account: 0, store: 0, case: 0 },
 			popup: arrived.length ? [...arrived, ...s.popup].slice(0, POPUP_LIMIT) : s.popup,
 			loading: false,
 			error: false

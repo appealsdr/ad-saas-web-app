@@ -1,18 +1,19 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import Topbar from '$components/layout/Topbar.svelte';
 
 	// Client-facing "How to Use" guide. Static content — the (app) layout
 	// guard already handles auth/onboarding, so no server load is needed.
 	const sections = [
-		{ id: 'getting-started', icon: '/icons/home.png',      title: 'Getting started' },
-		{ id: 'dashboard',       icon: '/icons/home.png',      title: 'Your dashboard' },
-		{ id: 'accounts',        icon: '/icons/account.png',   title: 'Account & team' },
-		{ id: 'stores',          icon: '/icons/store.png',     title: 'Stores & Amazon' },
-		{ id: 'documents',       icon: '/icons/upload.png',    title: 'Uploading documents' },
-		{ id: 'services',        icon: '/icons/payment.png',   title: 'Buying services' },
-		{ id: 'cases',           icon: '/icons/case.png',      title: 'Tracking your cases' },
-		{ id: 'payments',        icon: '/icons/payment.png',   title: 'Invoices & payments' },
-		{ id: 'faq',             icon: '/icons/guidance.png',  title: 'Tips & FAQ' }
+		{ id: 'getting-started', icon: 'home' as const,      title: 'Getting started' },
+		{ id: 'dashboard',       icon: 'home' as const,      title: 'Your dashboard' },
+		{ id: 'accounts',        icon: 'account' as const,   title: 'Account & team' },
+		{ id: 'stores',          icon: 'stores' as const,     title: 'Stores & Amazon' },
+		{ id: 'documents',       icon: 'upload' as const,    title: 'Uploading documents' },
+		{ id: 'services',        icon: 'receipt' as const,   title: 'Buying services' },
+		{ id: 'cases',           icon: 'cases' as const,      title: 'Tracking your cases' },
+		{ id: 'payments',        icon: 'receipt' as const,   title: 'Invoices & payments' },
+		{ id: 'faq',             icon: 'help' as const,  title: 'Tips & FAQ' }
 	];
 </script>
 
@@ -35,7 +36,7 @@
 	<nav class="toc">
 		{#each sections as s}
 			<a class="toc-item" href={`#${s.id}`}>
-				<img src={s.icon} alt="" aria-hidden="true" />
+				<Icon name={s.icon} size={18} />
 				<span>{s.title}</span>
 			</a>
 		{/each}
@@ -346,7 +347,6 @@
 		border-color: var(--orange);
 		background: var(--orange-lt);
 	}
-	.toc-item img { width: 18px; height: 18px; object-fit: contain; }
 
 	/* Note callout */
 	.note {
