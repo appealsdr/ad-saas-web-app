@@ -40,7 +40,12 @@ const MIGRATION_ALLOWLIST = [
 	'045_stripe_payment_import.sql',
 	'046_files_download_permission.sql',
 	'047_custom_subscription_requests.sql',
-	'050_stores_spn_access.sql'
+	'050_stores_spn_access.sql',
+	// SP-API issue monitor. Apply in this order.
+	'054_spapi_issue_events.sql',
+	'055_spapi_issue_sync.sql',
+	'056_spapi_issue_case_status.sql',
+	'057_spapi_api_usage.sql'
 ];
 
 function safeEqual(a: string, b: string): boolean {
