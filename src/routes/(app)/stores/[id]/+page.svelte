@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { ISSUE_FILTERS, matchesIssueFilter, type IssueFilter } from '$lib/cases/case-list';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { enhance } from '$app/forms';
@@ -8,10 +9,18 @@
 	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import CaseStepsCell from '$components/cases/CaseStepsCell.svelte';
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
+	import { refreshNotifications } from '$stores/notifications';
 	import type { PageData, ActionData } from './$types';
 
 	export let data: PageData;
 	export let form: ActionData;
+
+	// Reading messages here updates the left-menu counts; wait for the read receipts to save.
+	let badgeTimer: ReturnType<typeof setTimeout> | undefined;
+	function refreshBadgesSoon() {
+		clearTimeout(badgeTimer);
+		badgeTimer = setTimeout(refreshNotifications, 1200);
+	}
 
 	let editing = false;
 	let saving = false;
@@ -129,16 +138,16 @@
 	$: marketplaceText = data.store.marketplaces?.split(';').join(', ') ?? '';
 	$: pocText = data.pointOfContact ? contactLabel(data.pointOfContact).split(' · ').slice(0, 2).join(' · ') : '—';
 	$: storeRecords = [
-		{ id: 'info' as RecId, name: 'Store Information', icon: '/icons/store.png', kind: data.store.sfdcStoreId ? 'Local store · mirrored to Salesforce Store__c' : 'Local store · not in Salesforce yet', desc: `${dash(data.store.businessName)} · ${dash(data.store.country)}` },
-		{ id: 'poc' as RecId, name: 'Point of Contact', icon: '/icons/account.png', kind: 'Store contact', desc: pocText },
+		{ id: 'info' as RecId, name: 'Store Information', icon: 'stores' as const, kind: data.store.sfdcStoreId ? 'Local store · mirrored to Salesforce Store__c' : 'Local store · not in Salesforce yet', desc: `${dash(data.store.businessName)} · ${dash(data.store.country)}` },
+		{ id: 'poc' as RecId, name: 'Point of Contact', icon: 'account' as const, kind: 'Store contact', desc: pocText },
 		...(data.canManageContacts
-			? [{ id: 'assistants' as RecId, name: 'Assistants', icon: '/icons/account.png', kind: 'Work only on the cases assigned to them', desc: data.storeAssistants.length ? data.storeAssistants.map((a) => a.name).join(', ') : 'No assistants yet' }]
+			? [{ id: 'assistants' as RecId, name: 'Assistants', icon: 'account' as const, kind: 'Work only on the cases assigned to them', desc: data.storeAssistants.length ? data.storeAssistants.map((a) => a.name).join(', ') : 'No assistants yet' }]
 			: []),
-		{ id: 'spapi' as RecId, name: 'SP-API Connection', icon: '/icons/guidance.png', kind: 'Amazon Selling Partner API', desc: spapiLabel(data.store.spapiStatus) + (data.store.spapiConnectedSellerId ? ` · Selling Partner ID ${data.store.spapiConnectedSellerId}` : '') },
+		{ id: 'spapi' as RecId, name: 'SP-API Connection', icon: 'globe' as const, kind: 'Amazon Selling Partner API', desc: spapiLabel(data.store.spapiStatus) + (data.store.spapiConnectedSellerId ? ` · Selling Partner ID ${data.store.spapiConnectedSellerId}` : '') },
 		...(data.viewerIsAssistant
 			? []
-			: [{ id: 'spn' as RecId, name: 'SPN Access', icon: '/icons/guidance.png', kind: 'Amazon Service Provider Network', desc: data.store.spnGranted ? 'Access granted' : 'Not granted' }]),
-		{ id: 'health' as RecId, name: 'Store Health', icon: '/icons/case.png', kind: 'From Salesforce Store__c', desc: `${healthLabel} · ${openCount} open case${openCount === 1 ? '' : 's'} on this store` }
+			: [{ id: 'spn' as RecId, name: 'SPN Access', icon: 'shield' as const, kind: 'Amazon Service Provider Network', desc: data.store.spnGranted ? 'Access granted' : 'Not granted' }]),
+		{ id: 'health' as RecId, name: 'Store Health', icon: 'alert' as const, kind: 'From Salesforce Store__c', desc: `${healthLabel} · ${openCount} open case${openCount === 1 ? '' : 's'} on this store` }
 	];
 	$: currentRec = storeRecords.find((r) => r.id === openRec) ?? null;
 	$: uploadedCount = data.requiredFiles.filter((f) => f.uploaded).length;
@@ -214,7 +223,7 @@
 	     is connected, regardless of whether the user just came from OAuth. -->
 	{#if data.store.spapiStatus === 'connected'}
 		<div class="amazon-link-strip" style="margin-bottom:14px">
-			<span class="amazon-mark">⚡</span>
+			<span class="amazon-mark"><Icon name="globe" size={18} /></span>
 			<div class="link-text">
 				<strong>Connected to Amazon</strong>
 				<span class="link-sub">
@@ -272,51 +281,21 @@
 		</div>
 	</section>
 
-	<div class="detail-grid">
-		<div class="card tall">
-			<div class="card-title">
-				Store Details
-				<span class="muted-sm">
-					{#if data.store.sfdcStoreId}SF: <code>{data.store.sfdcStoreId}</code>{:else}Not in Salesforce{/if}
-				</span>
-			</div>
-			<div class="rec-list">
-				{#each storeRecords as r (r.id)}
-					<button type="button" class="rec" title={`Open ${r.name}`} on:click={() => (openRec = r.id)}>
-						<span class="rec-icon"><img src={r.icon} alt="" /></span>
-						<span class="rec-body">
-							<span class="rec-name">{r.name}</span>
-							<span class="rec-desc">{r.desc}</span>
-						</span>
-					</button>
-				{/each}
-			</div>
-		</div>
-
-		<div class="card tall" id="store-documents">
-			<div class="card-title">
-				Store Documents
-				<span class="muted-sm">{uploadedCount} of {data.requiredFiles.length} uploaded</span>
-			</div>
-			<div class="docs-scroll">
-				{#if data.filesError}
-					<div class="alert alert-error" style="margin-bottom:10px">Could not load required files: {data.filesError}</div>
-				{:else if !data.store.sfdcStoreId}
-					<p style="font-size:13px;color:var(--grey-text);margin:0">
-						This store isn't linked to Salesforce yet — required documents will appear here once it is.
-					</p>
-				{:else}
-					<RequiredFiles
-						files={data.requiredFiles}
-						uploadAction="?/upload_doc"
-						clearAction="?/clear_doc"
-						multiple
-						buildDownloadUrl={(docId) => `/api/stores/${data.store.id}/documents/${docId}`}
-						uploadError={form?.uploadError ?? null}
-					/>
-				{/if}
-			</div>
-		</div>
+	<!-- ── Store-level messages (independent of Account and Case conversations) ── -->
+	<div id="store-messages" style="margin-bottom:20px">
+		{#await data.storeConversation}
+			<ConversationPanel loading title="Store messages" scopeBadge="This store only" idPrefix="store-msg" height={620} />
+		{:then conversation}
+			<ConversationPanel
+				{conversation}
+				title="Store messages"
+				scopeBadge="This store only"
+				scopeSubtitle={data.store.name}
+				idPrefix="store-msg"
+				height={620}
+				on:read={refreshBadgesSoon}
+			/>
+		{/await}
 	</div>
 
 	<!-- ── Cases | Contracts | Payments ───────────────────────────── -->
@@ -432,20 +411,51 @@
 		{/if}
 	</div>
 
-	<!-- ── Store-level messages (independent of Account and Case conversations) ── -->
-	<div id="store-messages" style="margin-bottom:20px">
-		{#await data.storeConversation}
-			<ConversationPanel loading title="Store messages" scopeBadge="This store only" idPrefix="store-msg" height={620} />
-		{:then conversation}
-			<ConversationPanel
-				{conversation}
-				title="Store messages"
-				scopeBadge="This store only"
-				scopeSubtitle={data.store.name}
-				idPrefix="store-msg"
-				height={620}
-			/>
-		{/await}
+	<div class="detail-grid">
+		<div class="card tall">
+			<div class="card-title">
+				Store Details
+				<span class="muted-sm">
+					{#if data.store.sfdcStoreId}SF: <code>{data.store.sfdcStoreId}</code>{:else}Not in Salesforce{/if}
+				</span>
+			</div>
+			<div class="rec-list">
+				{#each storeRecords as r (r.id)}
+					<button type="button" class="rec" title={`Open ${r.name}`} on:click={() => (openRec = r.id)}>
+						<span class="rec-icon"><Icon name={r.icon} /></span>
+						<span class="rec-body">
+							<span class="rec-name">{r.name}</span>
+							<span class="rec-desc">{r.desc}</span>
+						</span>
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div class="card tall" id="store-documents">
+			<div class="card-title">
+				Store Documents
+				<span class="muted-sm">{uploadedCount} of {data.requiredFiles.length} uploaded</span>
+			</div>
+			<div class="docs-scroll">
+				{#if data.filesError}
+					<div class="alert alert-error" style="margin-bottom:10px">Could not load required files: {data.filesError}</div>
+				{:else if !data.store.sfdcStoreId}
+					<p style="font-size:13px;color:var(--grey-text);margin:0">
+						This store isn't linked to Salesforce yet — required documents will appear here once it is.
+					</p>
+				{:else}
+					<RequiredFiles
+						files={data.requiredFiles}
+						uploadAction="?/upload_doc"
+						clearAction="?/clear_doc"
+						multiple
+						buildDownloadUrl={(docId) => `/api/stores/${data.store.id}/documents/${docId}`}
+						uploadError={form?.uploadError ?? null}
+					/>
+				{/if}
+			</div>
+		</div>
 	</div>
 </div>
 
@@ -798,8 +808,7 @@
 		font: inherit; color: inherit; transition: border-color .2s;
 	}
 	.rec:hover { border-color: var(--orange); }
-	.rec-icon { width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--navy-dark); border-radius: 9px; }
-	.rec-icon img { width: 18px; height: 18px; object-fit: contain; }
+	.rec-icon { width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--navy-dark); color: white; border-radius: 9px; }
 	.rec-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 	.rec-name { font-weight: 700; color: var(--navy); font-size: 14px; }
 	.rec-desc { font-size: 12px; color: var(--grey-text); word-break: break-word; }

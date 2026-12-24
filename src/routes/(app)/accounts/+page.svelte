@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { enhance } from '$app/forms';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
@@ -7,10 +8,18 @@
 	import { formatMoney } from '$lib/custom-billing';
 	import PasswordInput from '$lib/components/ui/PasswordInput.svelte';
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
+	import { refreshNotifications } from '$stores/notifications';
 	import type { PageData, ActionData } from './$types';
 
 	export let data: PageData;
 	export let form: ActionData;
+
+	// Reading messages here updates the left-menu counts; wait for the read receipts to save.
+	let badgeTimer: ReturnType<typeof setTimeout> | undefined;
+	function refreshBadgesSoon() {
+		clearTimeout(badgeTimer);
+		badgeTimer = setTimeout(refreshNotifications, 1200);
+	}
 
 	type Contact = PageData['accountContacts'][number];
 	type RecordId = 'billing' | 'contact' | 'account' | 'signin' | 'system';
@@ -92,11 +101,11 @@
 	});
 
 	$: records = [
-		{ id: 'account' as RecordId, name: 'Account Information', icon: '/icons/case.png', kind: 'Salesforce Account', desc: joinParts([accountName === '—' ? null : accountName, accEmail, accWebsite]), badge: acct ? 'Editable' : 'Not linked' },
-		{ id: 'billing' as RecordId, name: 'Billing Address', icon: '/icons/payment.png', kind: 'Local account · mirrored to Salesforce Account', desc: joinParts([billing.street, billing.city, billing.state, billing.postalCode, billing.country]), badge: 'Editable' },
-		{ id: 'contact' as RecordId, name: 'Primary Contact', icon: '/icons/account.png', kind: 'Salesforce Contact', desc: ct ? `${contactName}${ct.Title ? ' · ' + ct.Title : ''}` : 'No Salesforce Contact linked yet', badge: ct ? 'Editable' : 'Not linked' },
-		{ id: 'signin' as RecordId, name: 'Connected Accounts', icon: '/icons/guidance.png', kind: 'Sign-in', desc: data.googleLinked ? 'Google · connected' : 'Link Google to sign in without a password', badge: data.googleLinked ? 'Connected' : 'Not connected' },
-		{ id: 'system' as RecordId, name: 'System Information', icon: '/icons/file.png', kind: 'App user & Salesforce system fields', desc: `${data.localUser.email} · ${data.userRole ?? 'member'} · Last login ${fmtDate(data.localUser.lastLoginAt)}`, badge: 'Read-only' }
+		{ id: 'account' as RecordId, name: 'Account Information', icon: 'building' as const, kind: 'Salesforce Account', desc: joinParts([accountName === '—' ? null : accountName, accEmail, accWebsite]), badge: acct ? 'Editable' : 'Not linked' },
+		{ id: 'billing' as RecordId, name: 'Billing Address', icon: 'mail' as const, kind: 'Local account · mirrored to Salesforce Account', desc: joinParts([billing.street, billing.city, billing.state, billing.postalCode, billing.country]), badge: 'Editable' },
+		{ id: 'contact' as RecordId, name: 'Primary Contact', icon: 'account' as const, kind: 'Salesforce Contact', desc: ct ? `${contactName}${ct.Title ? ' · ' + ct.Title : ''}` : 'No Salesforce Contact linked yet', badge: ct ? 'Editable' : 'Not linked' },
+		{ id: 'signin' as RecordId, name: 'Connected Accounts', icon: 'lock' as const, kind: 'Sign-in', desc: data.googleLinked ? 'Google · connected' : 'Link Google to sign in without a password', badge: data.googleLinked ? 'Connected' : 'Not connected' },
+		{ id: 'system' as RecordId, name: 'System Information', icon: 'sliders' as const, kind: 'App user & Salesforce system fields', desc: `${data.localUser.email} · ${data.userRole ?? 'member'} · Last login ${fmtDate(data.localUser.lastLoginAt)}`, badge: 'Read-only' }
 	];
 	$: current = records.find((r) => r.id === openRecord) ?? null;
 
@@ -162,13 +171,31 @@
 		</div>
 	{/if}
 
+	<!-- ── Account-level messages (independent of Store and Case conversations) ── -->
+	<div class="account-messages" id="account-messages">
+		{#await data.accountConversation}
+			<ConversationPanel loading title="Account messages" tone="navy" scopeBadge="All stores" idPrefix="acct-msg" height={620} />
+		{:then conversation}
+			<ConversationPanel
+				{conversation}
+				title="Account messages"
+				tone="navy"
+				scopeBadge="General · not tied to a store or case"
+				scopeSubtitle={data.localAccount?.name ?? null}
+				idPrefix="acct-msg"
+				height={620}
+				on:read={refreshBadgesSoon}
+			/>
+		{/await}
+	</div>
+
 	<div class="grid">
 		<div class="card details">
 			<div class="card-head"><h2>Account Details</h2><span class="muted">{records.length} records</span></div>
 			<div class="rec-list">
 				{#each records as r (r.id)}
 					<button type="button" class="rec" on:click={() => selectRecord(r.id)} title={`Open ${r.name}`}>
-						<span class="rec-icon"><img src={r.icon} alt="" /></span>
+						<span class="rec-icon"><Icon name={r.icon} /></span>
 						<span class="rec-body">
 							<span class="rec-name">{r.name}</span>
 							<span class="rec-desc">{r.desc}</span>
@@ -216,23 +243,6 @@
 				{/if}
 			</div>
 		</div>
-	</div>
-
-	<!-- ── Account-level messages (independent of Store and Case conversations) ── -->
-	<div class="account-messages" id="account-messages">
-		{#await data.accountConversation}
-			<ConversationPanel loading title="Account messages" tone="navy" scopeBadge="All stores" idPrefix="acct-msg" height={620} />
-		{:then conversation}
-			<ConversationPanel
-				{conversation}
-				title="Account messages"
-				tone="navy"
-				scopeBadge="General · not tied to a store or case"
-				scopeSubtitle={data.localAccount?.name ?? null}
-				idPrefix="acct-msg"
-				height={620}
-			/>
-		{/await}
 	</div>
 </div>
 
@@ -548,7 +558,7 @@
 	.plan-renews.ending { color: #b45309; font-weight: 700; }
 	.chev { font-size: 16px; color: var(--grey-text); }
 
-	.account-messages { margin-top: 20px; }
+	.account-messages { margin-bottom: 20px; }
 	.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
 	.card {
 		background: white; border: 1px solid var(--grey-line); border-radius: 12px;
@@ -573,9 +583,8 @@
 	.rec:hover { border-color: var(--orange); }
 	.rec-icon {
 		width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center;
-		justify-content: center; background: var(--navy-dark); border-radius: 9px;
+		justify-content: center; background: var(--navy-dark); color: white; border-radius: 9px;
 	}
-	.rec-icon img { width: 18px; height: 18px; object-fit: contain; }
 	.rec-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 	.rec-name { font-weight: 700; color: var(--navy); font-size: 14px; }
 	.rec-desc { font-size: 12px; color: var(--grey-text); word-break: break-word; }

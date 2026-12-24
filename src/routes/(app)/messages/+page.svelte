@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import ConversationPanel from '$components/messages/ConversationPanel.svelte';
 	import ThreadPane from '$components/messages/ThreadPane.svelte';
@@ -165,7 +166,7 @@
 				<div class="ch-group">
 					<div class="ch-heading">ACCOUNT</div>
 					<a class="ch-item" class:active={kind === 'account'} href="/messages" aria-current={kind === 'account' ? 'page' : undefined}>
-						<img class="ch-ico" src="/icons/account.png" alt="" aria-hidden="true" /><span class="grow">Account chat</span>
+						<span class="ch-ico"><Icon name="account" size={15} /></span><span class="grow">Account chat</span>
 						{#if overview && left('account', overview.accountUnread) > 0}<span class="ch-badge" aria-label="{left('account', overview.accountUnread)} unread">{badge(left('account', overview.accountUnread))}</span>{/if}
 					</a>
 				</div>
@@ -186,7 +187,7 @@
 										aria-label="{collapsed.has(s.id) ? 'Expand' : 'Collapse'} {s.name}"
 										on:click={() => toggle(s.id)}>{collapsed.has(s.id) ? '▸' : '▾'}</button
 									>
-									<img class="ch-ico" src="/icons/store.png" alt="" aria-hidden="true" />
+									<span class="ch-ico"><Icon name="stores" size={15} /></span>
 									<a class="grow link" href={storeHref(s.id)}>{s.name}</a>
 									{#if storeTotal(s) > 0}
 										<span class="ch-badge" aria-label="{storeTotal(s)} unread">{badge(storeTotal(s))}</span>
@@ -195,12 +196,12 @@
 								{#if !collapsed.has(s.id)}
 									<div class="ch-cases">
 										<a class="ch-item sub" class:active={kind === 'store' && sel?.storeId === s.id} href={storeHref(s.id)}>
-											<img class="ch-ico" src="/icons/store.png" alt="" aria-hidden="true" /><span class="grow">Store chat</span>
+											<span class="ch-ico"><Icon name="stores" size={15} /></span><span class="grow">Store chat</span>
 											{#if left(`store:${s.id}`, s.storeUnread) > 0}<span class="ch-badge" aria-label="{left(`store:${s.id}`, s.storeUnread)} unread">{badge(left(`store:${s.id}`, s.storeUnread))}</span>{/if}
 										</a>
 										{#each s.cases as c (c.id)}
 											<a class="ch-item sub" class:active={kind === 'case' && sel?.caseId === c.id} class:dim={c.unread === 0} href={caseHref(s.id, c.id)} title={c.label}>
-												<img class="ch-ico" src="/icons/case.png" alt="" aria-hidden="true" /><span class="grow ellipsis">{c.label}</span>
+												<span class="ch-ico"><Icon name="cases" size={15} /></span><span class="grow ellipsis">{c.label}</span>
 												{#if left(`case:${c.id}`, c.unread) > 0}<span class="ch-badge" aria-label="{left(`case:${c.id}`, c.unread)} unread">{badge(left(`case:${c.id}`, c.unread))}</span>{/if}
 											</a>
 										{/each}
@@ -307,7 +308,7 @@
 	.ch-item.store { padding: 4px 10px 4px 4px; gap: 6px; }
 	.ch-item.store .link { color: #fff; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.ch-item.sub { padding: 5px 10px; font-size: 13px; }
-	.ch-ico { width: 14px; height: 14px; object-fit: contain; flex-shrink: 0; opacity: .85; }
+	.ch-ico { display: inline-flex; flex-shrink: 0; opacity: .85; }
 	.ch-item.dim .ch-ico { opacity: .55; }
 	.ch-item.dim { color: #c9d3e6; font-weight: 500; }
 	.ch-caret { background: none; border: 0; color: #c9d3e6; cursor: pointer; font-size: 11px; width: 24px; min-height: 28px; }

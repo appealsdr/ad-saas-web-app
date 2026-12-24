@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import CaseStepsCell from '$components/cases/CaseStepsCell.svelte';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
@@ -133,7 +134,7 @@
 		<div class="req-action-card">
 			<div class="req-action-hdr">
 				<div class="hdr-left">
-					<img class="hdr-icon" src="/icons/warning.png" alt="" aria-hidden="true" />
+					<Icon name="alert" />
 					<h3>Action Required</h3>
 					<span class="count-badge">{data.actionSummary.todos}</span>
 				</div>
@@ -141,7 +142,7 @@
 			</div>
 			{#each data.actions as a (a.key)}
 				<a class="req-action-item warning" href={a.href}>
-					<div class="req-item-icon warning"><img class="file-icn" src="/icons/file.png" alt="" aria-hidden="true" /></div>
+					<div class="req-item-icon warning"><Icon name="doc" size={18} /></div>
 					<div class="req-item-body">
 						<div class="req-item-title">{a.title}</div>
 						{#if a.subtitle}<div class="req-item-sub">{a.subtitle}</div>{/if}
@@ -252,7 +253,7 @@
 						class="activity-item"
 						href={m.localStoreId ? `/stores/${m.localStoreId}/issues/${m.caseId}` : '/issues'}
 					>
-						<div class="a-icon a-comment"><img class="a-icn" src="/icons/case_comment.png" alt="" aria-hidden="true" /></div>
+						<div class="a-icon a-comment"><Icon name="chat" size={18} /></div>
 						<div class="a-body">
 							<div class="a-title">
 								{m.displayName ?? m.senderContactName ?? m.createdByName ?? 'Sender'}
@@ -322,8 +323,6 @@
 		background: #fee2e2;
 	}
 	.hdr-left { display: flex; align-items: center; gap: 10px; }
-	.hdr-icon { width: 20px; height: 20px; object-fit: contain; }
-	.file-icn { width: 18px; height: 18px; object-fit: contain; display: block; }
 	.req-action-hdr h3 { font-size: 14px; font-weight: 700; color: #b91c1c; margin: 0; }
 	.count-badge {
 		background: #b91c1c; color: white; font-size: 11px; font-weight: 700;
@@ -422,8 +421,7 @@
 		display: flex; align-items: center; justify-content: center;
 		font-size: 14px; flex-shrink: 0;
 	}
-	.a-icon.a-comment { background: var(--navy-dark); }
-	.a-icn { width: 18px; height: 18px; object-fit: contain; display: block; }
+	.a-icon.a-comment { background: var(--navy-dark); color: white; }
 	.a-body { flex: 1; min-width: 0; }
 	.a-title { font-size: 13px; font-weight: 600; color: var(--navy); }
 	.a-sub   { font-size: 12px; color: var(--grey-text); margin-top: 3px; line-height: 1.45; }

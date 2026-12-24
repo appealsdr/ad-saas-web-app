@@ -61,7 +61,9 @@ describe('ConversationPanel rendering', () => {
 	it('empty state invites the first message', () => {
 		const out = html({ conversation: conv() });
 		expect(out).toContain('No messages yet');
+		// Search is a button in the header; the box itself starts hidden.
 		expect(out).toContain('Search messages');
+		expect(out).not.toContain('type="search"');
 		expect(out).toContain('Refresh messages');
 	});
 	it('error state is announced and offers retry', () => {

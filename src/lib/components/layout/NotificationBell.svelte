@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { onMount } from 'svelte';
 
 	import { notifications, refreshNotifications } from '$stores/notifications';
@@ -58,7 +59,7 @@
 		aria-haspopup="true"
 		aria-expanded={open}
 	>
-		<img class="bell-icon" src="/icons/notification.png" alt="" aria-hidden="true" />
+		<Icon name="bell" size={15} />
 		{#if total > 0}
 			<span class="notif-count">{total > 9 ? '9+' : total}</span>
 		{/if}
@@ -114,7 +115,6 @@
 		display: flex; align-items: center; justify-content: center;
 	}
 	.notif-btn:hover { background: var(--grey-bg, #f3f4f6); }
-	.bell-icon { width: 13px; height: 13px; object-fit: contain; display: block; }
 	.notif-count {
 		position: absolute; top: 0; right: 0;
 		background: #b91c1c; color: white; font-size: 10px; font-weight: 700;

@@ -197,6 +197,7 @@ describe('GET /api/notifications', () => {
 		const res = await run();
 		expect(res.items.map((i: { id: string }) => i.id)).toEqual(['a1', 'c2', 's1', 's2']);
 		expect(res.total).toBe(5);
+		expect(res.unread).toEqual({ account: 1, store: 2, case: 2 });
 		expect(res.items[0]).not.toHaveProperty('createdAt');
 	});
 

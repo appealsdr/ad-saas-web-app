@@ -32,6 +32,8 @@ export interface MessageNotificationItem {
 	subtitle: string;
 	/** Plain-text start of the message. */
 	preview: string;
+	/** Which conversation it is in — drives the per-level counts on the left menu. */
+	context: 'case' | 'store' | 'account';
 	href: string;
 	createdAt: string | null;
 }
@@ -57,13 +59,19 @@ export function aggregateMessageNotifications(input: MessageNotificationInput): 
 	const seen = new Set<string>();
 	const items: MessageNotificationItem[] = [];
 
-	const push = (m: AppMessageWithContext, subtitle: string, href: string) => {
+	const push = (
+		m: AppMessageWithContext,
+		context: MessageNotificationItem['context'],
+		subtitle: string,
+		href: string
+	) => {
 		if (seen.has(m.Id)) return; // dedupe across contexts / overlapping fetches
 		seen.add(m.Id);
 		items.push({
 			id: m.Id,
 			title: `New message from ${authorOf(m)}`,
 			subtitle,
+			context,
 			preview: previewOf(m.body),
 			href,
 			createdAt: m.createdAt
@@ -77,6 +85,7 @@ export function aggregateMessageNotifications(input: MessageNotificationInput): 
 		const store = input.caseStoreById.get(m.contextId) ?? null;
 		push(
 			m,
+			'case',
 			`Case ${m.caseNumber ?? ''}${store ? ` · ${store.name}` : ''}`.trim(),
 			store ? `/stores/${store.id}/issues/${m.contextId}` : '/issues'
 		);
@@ -86,13 +95,14 @@ export function aggregateMessageNotifications(input: MessageNotificationInput): 
 		const store = input.storeBySfdcId.get(m.contextId) ?? null;
 		push(
 			m,
+			'store',
 			store ? `Store: ${store.name}` : 'Store',
 			store ? `/stores/${store.id}#store-messages` : '/stores'
 		);
 	}
 	for (const m of input.account ?? []) {
 		if (!eligible(m)) continue;
-		push(m, 'Account messages', '/accounts#account-messages');
+		push(m, 'account', 'Account messages', '/accounts#account-messages');
 	}
 
 	items.sort((a, b) => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon, { type IconName } from '$lib/components/ui/Icon.svelte';
 	import { page } from '$app/stores';
 	import { auth, userInitials } from '$stores/auth';
 	import { notifications, refreshNotifications } from '$stores/notifications';
@@ -7,14 +8,19 @@
 
 	// Services are purchased per-store now (under /stores/<id>/services), so
 	// there's no global Services tab in the sidebar.
-	const allNavItems = [
-		{ href: '/dashboard', icon: '/icons/home.png',    label: 'Dashboard' },
-		{ href: '/accounts',  icon: '/icons/account.png', label: 'Accounts' },
-		{ href: '/stores',    icon: '/icons/store.png',   label: 'Stores' },
-		{ href: '/issues',    icon: '/icons/case.png',    label: 'Cases' },
-		{ href: '/messages',  icon: '/icons/case_comment.png', label: 'Messages' },
-		{ href: '/payments',  icon: '/icons/payment.png', label: 'Payments' },
-		{ href: '/help',      icon: '/icons/guidance.png', label: 'How to Use' }
+	// The current tab shows the filled version of its icon, where the set has one.
+	const FILLED: Partial<Record<IconName, IconName>> = {
+		home: 'home-fill', account: 'account-fill', stores: 'stores-fill', cases: 'cases-fill', inbox: 'inbox-fill'
+	};
+
+	const allNavItems: { href: string; icon: IconName; label: string }[] = [
+		{ href: '/dashboard', icon: 'home',    label: 'Dashboard' },
+		{ href: '/accounts',  icon: 'account', label: 'Accounts' },
+		{ href: '/stores',    icon: 'stores',  label: 'Stores' },
+		{ href: '/issues',    icon: 'cases',   label: 'Cases' },
+		{ href: '/messages',  icon: 'inbox',   label: 'Messages' },
+		{ href: '/payments',  icon: 'receipt', label: 'Payments' },
+		{ href: '/help',      icon: 'help',    label: 'How to Use' }
 	];
 
 	// Messages is opt-in per account (AD-1968); account/store message panels are unaffected.
@@ -27,8 +33,14 @@
 
 	$: currentPath = $page.url.pathname;
 
-	// Unread App Messages → red count on the Messages tab (same look as the bell).
-	$: unreadMessages = $notifications.messages;
+	// Unread App Messages → red count (same look as the bell) on the level they belong to,
+	// and the total on the Messages tab.
+	$: unreadByHref = {
+		'/accounts': $notifications.unread.account,
+		'/stores': $notifications.unread.store,
+		'/issues': $notifications.unread.case,
+		'/messages': $notifications.messages
+	} as Record<string, number>;
 	onMount(() => {
 		refreshNotifications();
 	});
@@ -36,8 +48,8 @@
 		refreshNotifications();
 	});
 
-	function isActive(href: string) {
-		return currentPath === href || currentPath.startsWith(href + '/');
+	function isActive(href: string, path = currentPath) {
+		return path === href || path.startsWith(href + '/');
 	}
 </script>
 
@@ -50,18 +62,19 @@
 	<!-- Navigation -->
 	<nav class="sidebar-nav">
 		{#each navItems as item}
+			{@const unread = unreadByHref[item.href] ?? 0}
 			<a
 				href={item.href}
 				title={item.label}
-				aria-label={item.label}
+				aria-label={unread ? `${item.label}, ${unread} unread messages` : item.label}
 				class="nav-item"
 				class:active={isActive(item.href)}
 				aria-current={isActive(item.href) ? 'page' : undefined}
 			>
 				<span class="nav-icon-wrap">
-					<img class="nav-icon" src={item.icon} alt="" aria-hidden="true" />
-					{#if item.href === '/messages' && unreadMessages > 0}
-						<span class="nav-count" aria-label="{unreadMessages} unread messages">{unreadMessages > 9 ? '9+' : unreadMessages}</span>
+					<Icon name={isActive(item.href, currentPath) && FILLED[item.icon] ? FILLED[item.icon]! : item.icon} size={22} />
+					{#if unread > 0}
+						<span class="nav-count" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>
 					{/if}
 				</span>
 				<span class="nav-label">{item.label}</span>
@@ -75,7 +88,7 @@
 			<div class="user-pill">
 				<div class="avatar" title={$auth.displayName || $auth.email}>{$userInitials}</div>
 				<form action="/auth/logout" method="POST">
-					<button class="logout-btn" title="Log out" type="submit">⏻</button>
+					<button class="logout-btn" title="Log out" type="submit" aria-label="Log out"><Icon name="logout" size={20} /></button>
 				</form>
 			</div>
 		</div>
@@ -148,13 +161,6 @@
 		background: #b91c1c; color: white; font-size: 10px; font-weight: 700;
 		min-width: 16px; height: 16px; border-radius: 8px;
 		display: flex; align-items: center; justify-content: center; padding: 0 3px;
-	}
-
-	.nav-icon {
-		width: 20px;
-		height: 20px;
-		object-fit: contain;
-		flex-shrink: 0;
 	}
 
 	.nav-label {
