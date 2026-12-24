@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -233,7 +234,7 @@
 				{#each data.contracts as c (c.id)}
 					{@const st = conStatus(c)}
 					<div class="con" role="button" tabindex="0" on:click={() => (conId = c.id)} on:keydown={(e) => e.key === 'Enter' && (conId = c.id)}>
-						<span class="con-icon"><img src="/icons/payment.png" alt="" /></span>
+						<span class="con-icon"><Icon name="receipt" /></span>
 						<div class="con-main">
 							<div class="con-top"><span class="mono strong">{c.ref}</span><span class="chip" style="background:{st[1]};color:{st[2]}">{st[0]}</span></div>
 							<div class="sub">{c.storeName ?? '—'} · {svc(c)}</div>
@@ -410,8 +411,7 @@
 	.con-list { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; }
 	.con { display: flex; align-items: center; gap: 16px; padding: 14px 16px; cursor: pointer; background: white; border: 1px solid var(--grey-line); border-radius: 12px; transition: border-color .2s; }
 	.con:hover { border-color: var(--orange); }
-	.con-icon { width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--navy-dark); border-radius: 9px; }
-	.con-icon img { width: 18px; height: 18px; object-fit: contain; }
+	.con-icon { width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--navy-dark); color: white; border-radius: 9px; }
 	.con-main { flex: 1; min-width: 0; }
 	.con-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 	.con-term { font-size: 13px; color: var(--navy); }

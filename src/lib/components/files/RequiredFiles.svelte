@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	/**
 	 * Unified Required Files list + upload modal, shared by Case (issue) and
 	 * Store pages. Backed by Required_File__c / S3_Document__c.
@@ -276,7 +277,7 @@
 		{@const ups = uploadsOf(f)}
 		<div class="rf-item" class:done={f.uploaded}>
 			<div class="rf-icon">
-				<img src="/icons/file.png" alt="" aria-hidden="true" />
+				<Icon name="doc" size={20} />
 			</div>
 			<div class="rf-info">
 				<div class="rf-name-row">
@@ -470,7 +471,7 @@
 						on:drop={onDrop}
 						role="button" tabindex="0"
 					>
-						<div class="rf-zone-icon"><img src="/icons/upload.png" alt="" aria-hidden="true" /></div>
+						<div class="rf-zone-icon"><Icon name="upload" size={28} /></div>
 						<div class="rf-zone-title">{multiple ? 'Drag & drop files here' : 'Drag & drop file here'}</div>
 						<div class="rf-zone-sub">
 							{#if multiple}You can select multiple files · or{:else}or{/if}{' '}<strong>click to browse</strong>
@@ -512,7 +513,7 @@
 						<!-- Guidelines: Instructions__c (rich text) or default -->
 						<div class="rf-guide">
 							<div class="rf-guide-hdr">
-								<span class="rf-guide-badge"><img src="/icons/guidance.png" alt="" aria-hidden="true" /></span>
+								<span class="rf-guide-badge"><Icon name="help" size={18} /></span>
 								Upload Guidelines
 							</div>
 							{#if active.instructions}
@@ -611,7 +612,6 @@
 		width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center;
 		justify-content: center; background: var(--navy-dark); border-radius: 9px;
 	}
-	.rf-icon img { width: 18px; height: 18px; object-fit: contain; }
 	.rf-info { flex: 1 1 140px; min-width: 0; }
 	.rf-desc { font-size: 12px; color: var(--grey-text); margin-top: 2px; }
 	.rf-meta { font-size: 12px; color: var(--grey-text); }
@@ -746,7 +746,6 @@
 		width: 56px; height: 56px; margin: 0 auto 12px; background: var(--navy-dark);
 		border-radius: 14px; display: flex; align-items: center; justify-content: center;
 	}
-	.rf-zone-icon img { width: 28px; height: 28px; object-fit: contain; }
 	.rf-zone-title { font-size: 15px; font-weight: 700; color: var(--navy); margin-bottom: 4px; }
 	.rf-zone-sub { font-size: 13px; color: var(--grey-text); }
 	.rf-zone-sub strong { color: var(--orange); }
@@ -761,8 +760,7 @@
 
 	.rf-guide { background: var(--grey-bg); border-radius: 10px; padding: 14px 16px; font-size: 13px; }
 	.rf-guide-hdr { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 10px; color: var(--navy); }
-	.rf-guide-badge { width: 28px; height: 28px; flex-shrink: 0; background: var(--navy-dark); border-radius: 8px; display: flex; align-items: center; justify-content: center; }
-	.rf-guide-badge img { width: 16px; height: 16px; object-fit: contain; }
+	.rf-guide-badge { width: 28px; height: 28px; flex-shrink: 0; background: var(--navy-dark); color: white; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
 	.rf-guide-body :global(p) { margin: 0 0 6px; }
 	.rf-guide-body :global(ul), .rf-guide :global(ul) { margin: 0; padding-left: 18px; }
 	.rf-guide :global(li) { margin-bottom: 4px; }

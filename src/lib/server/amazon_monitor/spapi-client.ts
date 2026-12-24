@@ -198,6 +198,50 @@ export async function searchListingsWithIssues(
 	return { items, nextToken: res.pagination?.nextToken ?? null };
 }
 
+// ─── Detail for one listing / product (used to enrich an issue) ───────────
+
+/** One listing: summaries, issues, offers and stock. Needs the Product Listing role. */
+export function getListingsItem(accessToken: string, sellerId: string, sku: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getListingsItem', path: `/listings/2021-08-01/items/${encodeURIComponent(sellerId)}/${encodeURIComponent(sku)}`,
+		query: { marketplaceIds: marketplaceId, includedData: 'summaries,issues,offers,fulfillmentAvailability' }, maxRetries: 1
+	});
+}
+
+/** The product's catalog page: brand, title, main image, sales rank. */
+export function getCatalogItem(accessToken: string, asin: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getCatalogItem', path: `/catalog/2022-04-01/items/${encodeURIComponent(asin)}`,
+		query: { marketplaceIds: marketplaceId, includedData: 'summaries,images,salesRanks' }, maxRetries: 1
+	});
+}
+
+/** Whether the seller may list this ASIN, and how to get approval when not. */
+export function getListingsRestrictions(accessToken: string, asin: string, sellerId: string, marketplaceId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'getListingsRestrictions', path: '/listings/2021-08-01/restrictions',
+		query: { asin, sellerId, marketplaceIds: marketplaceId }, maxRetries: 1
+	});
+}
+
+// ─── Detail for one order (used to enrich claims and chargebacks) ─────────
+
+/** The money trail of one order: sale, refund, claim, chargeback, fees. Needs the Finance and Accounting role. */
+export function listFinancialEventsByOrderId(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({
+		accessToken, operation: 'listFinancialEventsByOrderId', path: `/finances/v0/orders/${encodeURIComponent(orderId)}/financialEvents`, query: { MaxResultsPerPage: 100 }, maxRetries: 1
+	});
+}
+
+/** The order's own facts. Needs the Inventory and Order Tracking role. Buyer fields are never read. */
+export function getOrder(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({ accessToken, operation: 'getOrder', path: `/orders/v0/orders/${encodeURIComponent(orderId)}`, maxRetries: 1 });
+}
+
+export function getOrderItems(accessToken: string, orderId: string): Promise<unknown> {
+	return spapiRequest<unknown>({ accessToken, operation: 'getOrderItems', path: `/orders/v0/orders/${encodeURIComponent(orderId)}/orderItems`, maxRetries: 1 });
+}
+
 // ─── Finances: A-to-z claims + chargebacks charged to the seller ─────────
 
 type RawShipmentEvent = Record<string, unknown> & { AmazonOrderId?: string; PostedDate?: string; MarketplaceName?: string };

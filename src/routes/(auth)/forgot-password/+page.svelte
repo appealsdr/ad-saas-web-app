@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { enhance } from '$app/forms';
 	import type { ActionData } from './$types';
 
@@ -18,7 +19,7 @@
 
 	{#if form?.success}
 		<div class="success-state">
-			<div class="success-icon">✉️</div>
+			<div class="success-icon"><Icon name="mail" size={44} /></div>
 			<div class="auth-title">Check your email</div>
 			<div class="auth-sub">
 				If an account exists for that address, we've sent a link to reset your password. The link

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { PageData } from './$types';
 	export let data: PageData;
 </script>
@@ -7,7 +8,7 @@
 
 <div class="auth-card">
 	<div class="auth-logo"><img src="/icons/company_logo.svg" alt="Appeals Doctor" width="200" /></div>
-	<div class="icon">✉️</div>
+	<div class="icon"><Icon name="mail" size={44} /></div>
 	<div class="auth-title">Confirm your email</div>
 	<div class="auth-sub">
 		{#if data.email}We've sent a confirmation link to <strong>{data.email}</strong>.{:else}We've sent you a confirmation link.{/if}

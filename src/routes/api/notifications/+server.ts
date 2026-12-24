@@ -182,6 +182,9 @@ export const GET: RequestHandler = async ({ locals }) => {
 		});
 	items.push(...messageItems.map((m) => ({ ...m, kind: 'message' as const })));
 
+	const unread = { account: 0, store: 0, case: 0 };
+	for (const m of messageItems) unread[m.context]++;
+
 	items.sort((a, b) => {
 		const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
 		const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
@@ -194,6 +197,8 @@ export const GET: RequestHandler = async ({ locals }) => {
 		/** Every pending id, so an older item moving up the list isn't announced as new. */
 		ids: items.map((i) => i.id),
 		/** Unread App Messages only — shown as the badge on the Messages tab. */
-		messages: messageItems.length
+		messages: messageItems.length,
+		/** The same messages per level — badges on the Accounts, Stores and Cases tabs. */
+		unread
 	});
 };

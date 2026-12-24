@@ -15,7 +15,7 @@ export interface StoredFinding {
 	status: FindingStatus;
 	severity: Severity;
 	confidence: 'high' | 'low';
-	evidence: Record<string, unknown> & { items?: EvidenceItem[] };
+	evidence: Record<string, unknown> & { items?: EvidenceItem[]; enrichment?: unknown };
 	sfdcCaseId: string | null;
 }
 
@@ -32,6 +32,7 @@ export function buildEvidence(f: DetectedFinding, items: EvidenceItem[]): Stored
 	return {
 		...f.evidence,
 		summary: f.summary,
+		reason: f.reason,
 		expediteBy: f.expediteBy,
 		items: items.slice(-MAX_STORED_ITEMS),
 		itemsTotal: items.length
@@ -63,5 +64,8 @@ export function mergeFinding(existing: StoredFinding, detected: DetectedFinding,
 		status = 'open';
 		escalated = true;
 	}
-	return { severity, confidence, status, evidence: buildEvidence(detected, items), newItems, escalated };
+	// What the scan collected separately (enrichment) is not part of a detection: keep it.
+	const evidence = buildEvidence(detected, items);
+	if (existing.evidence.enrichment !== undefined) evidence.enrichment = existing.evidence.enrichment;
+	return { severity, confidence, status, evidence, newItems, escalated };
 }

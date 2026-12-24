@@ -15,6 +15,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { tick, onMount, createEventDispatcher } from 'svelte';
 	import RichTextEditor from '$components/ui/RichTextEditor.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { AppMessage, ConversationData } from '$lib/types/app-message';
 	import { isUserWatching } from '$lib/notifications/desktop';
 	import {
@@ -64,6 +65,21 @@
 	const dispatch = createEventDispatcher<{ read: { id: string }; thread: { id: string } }>();
 	let input = '';
 	let search = '';
+	// Search stays out of the way until asked for. Closing it also clears the filter.
+	let searchOpen = false;
+	let searchEl: HTMLInputElement | undefined;
+	async function toggleSearch() {
+		searchOpen = !searchOpen;
+		if (!searchOpen) {
+			search = '';
+			return;
+		}
+		await tick();
+		searchEl?.focus();
+	}
+	function onSearchKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape') toggleSearch();
+	}
 	let posting = false;
 	let refreshing = false;
 	let sendError: string | null = null;
@@ -278,12 +294,14 @@
 			{#if scopeSubtitle}<div class="conv-sub">{scopeSubtitle}</div>{/if}
 		</div>
 		{#if scopeBadge}<span class="conv-scope">{scopeBadge}</span>{/if}
-		{#if variant === 'channel' && conversation?.available && !loading}
+		{#if variant === 'channel' && searchOpen && conversation?.available && !loading}
 			<label class="sr-only" for="{idPrefix}-search">Search messages</label>
 			<input
 				id="{idPrefix}-search"
 				type="search"
 				class="conv-search-input conv-search-inline"
+				bind:this={searchEl}
+				on:keydown={onSearchKeydown}
 				placeholder="Search messages…"
 				bind:value={search}
 			/>
@@ -291,6 +309,18 @@
 		{#if unreadCount > 0}
 			<span class="conv-unread-pill" aria-label="{unreadCount} unread">{unreadCount} new</span>
 		{/if}
+		<button
+			type="button"
+			class="conv-refresh"
+			class:on={searchOpen}
+			on:click={toggleSearch}
+			disabled={loading || !conversation?.available}
+			aria-expanded={searchOpen}
+			aria-label="Search messages"
+			title="Search messages"
+		>
+			<Icon name="search" size={18} />
+		</button>
 		<button
 			type="button"
 			class="conv-refresh"
@@ -316,13 +346,15 @@
 			<span>{conversation.unavailableReason ?? 'This conversation is not available right now.'}</span>
 		</div>
 	{:else}
-		{#if variant !== 'channel'}
+		{#if variant !== 'channel' && searchOpen}
 			<div class="conv-search">
 				<label class="sr-only" for="{idPrefix}-search">Search messages</label>
 				<input
 					id="{idPrefix}-search"
 					type="search"
 					class="conv-search-input"
+					bind:this={searchEl}
+					on:keydown={onSearchKeydown}
 					placeholder="Search messages…"
 					bind:value={search}
 				/>
@@ -583,7 +615,9 @@
 	.conv-refresh {
 		width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--grey-line, #e0e6ef);
 		background: transparent; color: inherit; cursor: pointer; font-size: 16px; line-height: 1;
+		display: inline-flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0;
 	}
+	.conv-refresh.on { border-color: var(--orange, #f5a100); }
 	.conv-refresh:disabled { opacity: .5; cursor: not-allowed; }
 	.conv-refresh:focus-visible, .conv-reply-btn:focus-visible, .conv-row:focus-visible,
 	.conv-modal-x:focus-visible, .conv-reply-x:focus-visible {

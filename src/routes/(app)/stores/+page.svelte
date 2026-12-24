@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/stores';
 	import Topbar from '$components/layout/Topbar.svelte';
@@ -99,7 +100,7 @@
 		<!-- 2a: stores list — health-first -->
 		{#if erroredStores.length > 0}
 			<div class="health-banner">
-				<span class="warn-icon" aria-hidden="true">⚠</span>
+				<span class="warn-icon" aria-hidden="true"><Icon name="alert" size={22} /></span>
 				<div class="health-banner-text">
 					<strong>{erroredStores[0].name}</strong> lost its Amazon connection.
 					We can't watch for new violations there until you reconnect — it takes about a minute.
