@@ -2,7 +2,7 @@
 
 export interface AccountCustomPlan {
 	/** An agreed subscription contract waiting for the client to start it. */
-	offer: { paymentId: string; contractName: string; amount: number; currency: string; startDate: string | null; endDate: string | null; services: string[] } | null;
+	offer: { paymentId: string; contractName: string; amount: number; currency: string; startDate: string | null; endDate: string | null; services: string[]; processing?: boolean } | null;
 	/** Only while a custom subscription is active. */
 	active: { paymentFailed: boolean; nextCharge: string | null } | null;
 	/** End date of the last custom subscription, when none is active. */

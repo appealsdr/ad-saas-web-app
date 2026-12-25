@@ -99,7 +99,8 @@
 	const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	const PAY: Record<string, [string, string, string]> = {
 		paid: ['Paid', '#DCFCE7', '#15803d'], due: ['Due', '#FEF3C7', '#92400e'], failed: ['Action required', '#FEE2E2', '#b91c1c'],
-		closed: ['Closed', '#F1F5F9', '#475569'], inactive: ['Not Active', '#F1F5F9', '#475569'], ready: ['Ready to pay', '#DBEAFE', '#1d4ed8']
+		closed: ['Closed', '#F1F5F9', '#475569'], inactive: ['Not Active', '#F1F5F9', '#475569'], ready: ['Ready to pay', '#DBEAFE', '#1d4ed8'],
+		processing: ['Processing', '#EDE9FE', '#6d28d9']
 	};
 	$: filteredCases = (data.cases ?? []).filter((c) => matchesIssueFilter(c, issueFilter));
 

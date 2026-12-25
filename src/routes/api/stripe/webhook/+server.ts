@@ -15,6 +15,9 @@
  *    checkout.session.completed activates it and sets its first Payment__c to Paid; each renewal invoice
  *    settles the next unpaid Payment__c.
  *
+ *  - checkout.session.async_payment_failed — the first bank payment of a subscription failed: the subscription is
+ *    cancelled and its invoice voided.
+ *
  *  - customer.subscription.updated — the customer cancels from Stripe's hosted
  *    Billing Portal (see /api/checkout/billing-portal) but keeps access until the
  *    paid period ends. The contract stays ACTIVE; its end date is set to the Stripe
@@ -38,7 +41,7 @@
  *    new Payment__c in Salesforce, linked to the existing ServiceContract.
  *
  * Configure in the Stripe dashboard: endpoint URL = <origin>/api/stripe/webhook,
- * events = checkout.session.completed, checkout.session.async_payment_succeeded,
+ * events = checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed,
  * payment_intent.succeeded, payment_intent.payment_failed, customer.subscription.updated,
  * customer.subscription.deleted, invoice.payment_succeeded. Copy the
  * signing secret into STRIPE_WEBHOOK_SECRET.
@@ -55,6 +58,8 @@ import { sfdcQuery } from '$lib/server/salesforce/client';
 import { soqlList, soqlString } from '$lib/server/salesforce/soql';
 import { fulfillPaymentIntent, persistSubscriptionContract, type FulfillmentResult } from '$lib/server/checkout/fulfillment';
 import { sql } from '$lib/server/db';
+import { feeCentsOf } from '$lib/server/payments/subscription_fee';
+import { endFailedSubscription, firstPaymentOf } from '$lib/server/payments/subscription_state';
 import { logError, describeError } from '$lib/server/error_log';
 import { env } from '$env/dynamic/private';
 
@@ -136,6 +141,15 @@ async function handleEvent(event: import('stripe').Stripe.Event): Promise<void> 
 		requireStored(await persistCustomSubscription(session, { paidAt }));
 		// Stripe's identifiers on the Salesforce contract and its first payment (subscriptions only).
 		await syncCheckoutRefs(session);
+	}
+
+	// A bank payment for a new subscription failed days after checkout: end it so the client can try again.
+	if (event.type === 'checkout.session.async_payment_failed') {
+		const session = event.data.object as import('stripe').Stripe.Checkout.Session;
+		if (session.mode === 'subscription' && session.metadata?.account_id) {
+			const first = await firstPaymentOf(session);
+			await endFailedSubscription(session, first.state === 'failed' ? first.reason : 'The bank payment did not go through.');
+		}
 	}
 
 	if (event.type === 'invoice.payment_succeeded') {
@@ -247,7 +261,7 @@ async function handleInvoicePaymentSucceeded(
 		);
 		const result = await createPayment(
 			{
-				amount: invoice.amount_paid / 100,
+				amount: Math.max(0, invoice.amount_paid - feeCentsOf(subscriptionDetails?.metadata)) / 100,
 				currency: (invoice.currency || 'usd').toUpperCase(),
 				description: 'Subscription renewal',
 				paymentType: 'Subscription Renewal',

@@ -67,13 +67,15 @@ export interface PaymentDetails {
 	sfLineItemId?: string | null;
 	invoiceId?: string | null;
 	subscriptionId?: string | null;
+	/** Card fee inside the amount, when the PaymentIntent does not carry it (subscription invoices). */
+	feeCents?: number;
 }
 
 /** Insert or complete the row for a PaymentIntent from Stripe's data. Never overwrites what is already known. */
 export async function savePayment(pi: Stripe.PaymentIntent, d: PaymentDetails): Promise<void> {
 	const meta = pi.metadata ?? {};
 	const charge = await chargeOf(pi);
-	const fee = Number(meta.fee_cents) || 0;
+	const fee = d.feeCents ?? (Number(meta.fee_cents) || 0);
 	const base = Number(meta.base_cents) || pi.amount - fee;
 	const accountId = d.accountId && UUID.test(d.accountId) ? d.accountId : null;
 	const userId = meta.user_id && UUID.test(meta.user_id) ? meta.user_id : null;

@@ -22,6 +22,10 @@ export const FEE_RULES: Record<string, FeeRule> = {
 	klarna: NO_FEE,
 	afterpay_clearpay: NO_FEE
 };
+/** What a subscription can be billed to. Chosen before Stripe's page, because the card fee depends on it. */
+export const SUBSCRIPTION_METHODS = ['card', 'us_bank_account'] as const;
+export type SubscriptionMethod = (typeof SUBSCRIPTION_METHODS)[number];
+export const isSubscriptionMethod = (v: unknown): v is SubscriptionMethod => SUBSCRIPTION_METHODS.includes(v as SubscriptionMethod);
 /** Used until the client picks a method (the Payment Element defaults to card for most users). */
 export const DEFAULT_METHOD = 'card';
 /** Any method that is not a card (including types we have not seen before) is fee-free. */

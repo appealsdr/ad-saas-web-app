@@ -3,7 +3,8 @@
  *
  *  1. Its Payment__c records are listed like any other. Pay leads to /payments/subscribe/:paymentId.
  *  2. The client starts a Stripe subscription (Checkout, mode 'subscription'); the monthly amount is that
- *     payment's amount, read from Salesforce — never from the browser.
+ *     payment's amount, read from Salesforce — never from the browser. The client first picks card or bank
+ *     account; a card adds the processing fee as its own monthly line. The fee is never counted as revenue.
  *  3. On payment (return page and webhook, idempotent) that Payment__c is set to Paid and the contract becomes
  *     the account's plan.
  *  4. Each renewal sets the next unpaid Payment__c of the contract to Paid, or creates one when none is left.
@@ -28,6 +29,8 @@ import { getOwnedPayment, BalanceError, STATUS_REQUEST, type OwnedPayment } from
 import { savePayment, markSalesforceStatus } from './payments/records';
 import { readInvoiceRefs, syncContractRefs, syncPaymentRefs, type StripeRefs } from './payments/stripe_refs';
 import { CUSTOM_KEY_PREFIX, isCustomSubscriptionKey } from './custom_billing_key';
+import { subscriptionFee, subscriptionLineItems, feeCentsOf } from './payments/subscription_fee';
+import type { SubscriptionMethod } from '../payments/fees';
 import type { AccountCustomPlan } from '../custom-billing';
 
 const SOURCE = 'custom_billing';
@@ -143,7 +146,8 @@ export async function startCustomSubscription(
 	accountId: string,
 	user: { id: string; email: string; displayName?: string | null },
 	sfPaymentId: string,
-	origin: string
+	origin: string,
+	method: SubscriptionMethod = 'card'
 ): Promise<{ url: string }> {
 	const offer = await getSubscriptionOffer(accountId, sfPaymentId);
 	if (!offer) throw new BalanceError('Payment not found.', 404);
@@ -162,37 +166,32 @@ export async function startCustomSubscription(
 	}
 
 	const amountCents = cents(offer.amount);
+	const currency = offer.currency.toLowerCase();
+	const fee = subscriptionFee(amountCents, method);
 	const sessions = await stripe.checkout.sessions.list({ customer: customer.customerId, limit: 100 });
 	const mine = sessions.data.filter((s) => s.metadata?.kind === CUSTOM_KIND && s.metadata.sfdc_contract_id === offer.contractId);
 	for (const s of mine.filter((s) => s.status === 'open')) {
-		if (s.url && s.metadata!.sfdc_payment_id === offer.paymentId && s.amount_total === amountCents) return { url: s.url };
+		if (s.url && s.metadata!.sfdc_payment_id === offer.paymentId && s.metadata!.fee_method === method && s.amount_total === fee.totalCents) return { url: s.url };
 		await stripe.checkout.sessions.expire(s.id);
 	}
 
 	const metadata = {
 		kind: CUSTOM_KIND, account_id: accountId, user_id: user.id,
-		sfdc_contract_id: offer.contractId, sfdc_payment_id: offer.paymentId, amount_cents: String(amountCents)
+		sfdc_contract_id: offer.contractId, sfdc_payment_id: offer.paymentId, amount_cents: String(amountCents), fee_cents: String(fee.feeCents), fee_method: method
 	};
 	const session = await stripe.checkout.sessions.create(
 		{
 			mode: 'subscription',
 			customer: customer.customerId,
-			line_items: [{
-				price_data: {
-					currency: offer.currency.toLowerCase(),
-					unit_amount: amountCents,
-					recurring: { interval: 'month' },
-					product_data: { name: offer.contractName }
-				},
-				quantity: 1
-			}],
+			payment_method_types: [method],
+			line_items: subscriptionLineItems({ currency, interval: 'month', name: offer.contractName, baseCents: amountCents, fee }),
 			success_url: `${origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
 			cancel_url: `${origin}/payments/subscribe/${encodeURIComponent(offer.paymentId)}`,
 			metadata,
 			subscription_data: { metadata }
 		},
 		// Two simultaneous clicks share the key, so Stripe returns one page. A newer key follows each earlier page.
-		{ idempotencyKey: `custom-sub-${offer.contractId}-${mine[0]?.id ?? 'first'}` }
+		{ idempotencyKey: `custom-sub-${offer.contractId}-${mine[0]?.id ?? 'first'}-${method}` }
 	);
 	if (!session.url) throw new BalanceError('Could not start the subscription.', 502);
 	return { url: session.url };
@@ -205,11 +204,11 @@ interface Charge { reference: string; paymentIntentId: string | null }
 /** The payment record's Stripe reference: the PaymentIntent, or the invoice id when nothing was charged. */
 const chargeOf = (refs: StripeRefs, fallback: string): Charge => ({ reference: refs.paymentIntentId ?? refs.invoiceId ?? fallback, paymentIntentId: refs.paymentIntentId });
 
-async function recordInApp(charge: Charge, kind: 'subscription' | 'renewal', accountId: string, sfPaymentId: string | null, subscriptionId: string, contractId: string) {
+async function recordInApp(charge: Charge, kind: 'subscription' | 'renewal', accountId: string, sfPaymentId: string | null, subscriptionId: string, contractId: string, feeCents: number) {
 	if (!charge.paymentIntentId) return;
 	try {
 		const pi = await getStripe().paymentIntents.retrieve(charge.paymentIntentId);
-		await savePayment(pi, { kind, accountId, sfPaymentId, subscriptionId });
+		await savePayment(pi, { kind, accountId, sfPaymentId, subscriptionId, feeCents });
 		await sql`UPDATE stripe_payments SET service_contract_id = ${contractId} WHERE stripe_payment_intent_id = ${pi.id}`;
 		await markSalesforceStatus(pi.id, 'applied');
 	} catch (e) {
@@ -278,7 +277,9 @@ export async function persistCustomSubscription(session: Stripe.Checkout.Session
 		if (!contract) return await fail('The Salesforce contract no longer exists.', false);
 
 		const paidAt = opts.paidAt ?? new Date();
-		const amountCents = session.amount_total ?? Number(meta.amount_cents);
+		// The price; the pass-through card fee is not revenue.
+		const feeCents = feeCentsOf(meta);
+		const amountCents = session.amount_total != null ? session.amount_total - feeCents : Number(meta.amount_cents);
 		const key = `${CUSTOM_KEY_PREFIX}${session.id}`;
 		const startDate = contract.StartDate ?? day(paidAt);
 		const fallbackEnd = new Date(paidAt);
@@ -343,7 +344,7 @@ export async function persistCustomSubscription(session: Stripe.Checkout.Session
 		} else if (current.Stripe_Payment_Intent_Id__c !== charge.reference) {
 			return await fail('The first payment was already paid another way; check Stripe for a double charge.', false);
 		}
-		await recordInApp(charge, 'subscription', accountId, sfPaymentId, subscriptionId, localId);
+		await recordInApp(charge, 'subscription', accountId, sfPaymentId, subscriptionId, localId, feeCents);
 		await sql`UPDATE service_contracts SET sync_status = 'synced', sync_error = NULL, synced_at = now() WHERE id = ${localId}`;
 
 		// Best-effort Salesforce bookkeeping: failures are logged and do not undo the payment.
@@ -380,6 +381,8 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 	const refs = await readInvoiceRefs(invoice, { subscriptionId, customerId: typeof invoice.customer === 'string' ? invoice.customer : (invoice.customer?.id ?? null) });
 	const charge = chargeOf(refs, invoice.id!);
 	const sfContractId = contract.sfdc_service_contract_id;
+	const feeCents = feeCentsOf(details?.metadata);
+	const paidCents = Math.max(0, invoice.amount_paid - feeCents);
 	const paidAt = invoice.status_transitions?.paid_at ? new Date(invoice.status_transitions.paid_at * 1000) : new Date();
 	const done = await sfdcQuery<{ Id: string }>(
 		`SELECT Id FROM Payment__c WHERE Service_Contract__c = ${soqlString(sfContractId)} AND Stripe_Payment_Intent_Id__c = ${soqlString(charge.reference)} LIMIT 1`
@@ -389,9 +392,9 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 		const open = await sfdcQuery<{ Id: string; Amount__c: number | null }>(
 			`SELECT Id, Amount__c FROM Payment__c WHERE Service_Contract__c = ${soqlString(sfContractId)} AND Status__c IN (${soqlList(UNPAID)}) ORDER BY Payment_Date__c ASC NULLS LAST, CreatedDate ASC`
 		);
-		sfPaymentId = open.records.find((p) => cents(Number(p.Amount__c ?? 0)) === invoice.amount_paid)?.Id ?? null;
+		sfPaymentId = open.records.find((p) => cents(Number(p.Amount__c ?? 0)) === paidCents)?.Id ?? null;
 		if (sfPaymentId) {
-			await markPaymentPaid(sfPaymentId, { amountCents: invoice.amount_paid, at: paidAt, reference: charge.reference });
+			await markPaymentPaid(sfPaymentId, { amountCents: paidCents, at: paidAt, reference: charge.reference });
 		} else {
 			// The org's payment flow needs a Case; reuse the one on the contract's earlier payments.
 			const earlier = await sfdcQuery<{ Case__c: string | null }>(
@@ -399,7 +402,7 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 			);
 			const created = await createPayment(
 				{
-					amount: invoice.amount_paid / 100, currency: (invoice.currency || 'usd').toUpperCase(),
+					amount: paidCents / 100, currency: (invoice.currency || 'usd').toUpperCase(),
 					description: 'Subscription renewal', paymentType: 'Subscription Renewal', status: 'Paid', paidAt,
 					stripe: { paymentIntentId: charge.reference, eventId: stripeEventId },
 					sfdcServiceContractId: sfContractId, sfdcCaseId: earlier.records[0]?.Case__c ?? null
@@ -412,7 +415,7 @@ export async function applyCustomRenewal(invoice: Stripe.Invoice, stripeEventId:
 	}
 	await syncContractRefs(sfContractId, refs, contract.account_id);
 	await syncPaymentRefs(sfPaymentId!, refs, contract.account_id);
-	await recordInApp(charge, 'renewal', contract.account_id, sfPaymentId, subscriptionId, contract.id);
+	await recordInApp(charge, 'renewal', contract.account_id, sfPaymentId, subscriptionId, contract.id, feeCents);
 	return true;
 }
 

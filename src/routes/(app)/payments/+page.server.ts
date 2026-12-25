@@ -15,6 +15,7 @@ import { sfdcQuery } from '$lib/server/salesforce';
 import { logError } from '$lib/server/error_log';
 import { isSalesforceId, soqlList, soqlString } from '$lib/server/salesforce/soql';
 import { listSubscriptionContractIds } from '$lib/server/salesforce/contract-type';
+import { syncStripePayments, type InFlight } from '$lib/server/payments/reconcile';
 
 interface ContractRow {
 	id: string;
@@ -67,7 +68,8 @@ interface SfPayment {
 	Contract_Line_Item__c: string | null;
 }
 
-export type PayStatus = 'paid' | 'action' | 'due' | 'closed' | 'inactive' | 'ready';
+/** `processing` and `verify`: a bank payment is on its way (Stripe knows, Salesforce not yet), so no Pay button. */
+export type PayStatus = 'paid' | 'action' | 'due' | 'closed' | 'inactive' | 'ready' | 'processing' | 'verify';
 
 function mapStatus(s: string | null, isBalance = false): PayStatus {
 	switch ((s ?? '').toLowerCase()) {
@@ -86,6 +88,12 @@ function mapStatus(s: string | null, isBalance = false): PayStatus {
 			// A Pending balance (created before 'Not Active' existed) is not collectible yet either.
 			return isBalance && (s ?? '').toLowerCase() === 'pending' ? 'inactive' : 'due'; // Pending / Processing
 	}
+}
+
+/** An unpaid record with a payment on its way is shown as such, not as something still to be paid. */
+function inFlightStatus(status: PayStatus, inFlight: InFlight | undefined): PayStatus {
+	if (!inFlight || status === 'paid' || status === 'closed') return status;
+	return inFlight.kind === 'processing' ? 'processing' : 'verify';
 }
 
 async function fetchSfPayments(sfdcContractIds: string[]): Promise<SfPayment[]> {
@@ -111,13 +119,17 @@ export const load: PageServerLoad = async ({ locals }) => {
 		receiptEmail: locals.user.email as string | null,
 		contracts: [] as ReturnType<typeof shapeContract>[],
 		payments: [] as PaymentOut[],
-		paymentsError: null as string | null
+		paymentsError: null as string | null,
+		processingOrders: [] as { amount: number; currency: string; startedAt: string }[]
 	};
 
 	const [user] = await sql<{ account_id: string | null; email: string }[]>`
 		SELECT account_id, email FROM users WHERE id = ${locals.user.id} LIMIT 1
 	`;
 	if (!user?.account_id) return empty;
+
+	// First, so what has settled in Stripe since the last visit is already Paid in what is read below.
+	const stripeSync = await syncStripePayments(user.account_id);
 
 	const [[acct], rows, lines] = await Promise.all([
 		sql<{ name: string }[]>`SELECT name FROM accounts WHERE id = ${user.account_id}`,
@@ -203,7 +215,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			deferred: isBalance && mapStatus(p.Status__c, true) === 'inactive',
 			detail: isBalance ? (p.Description__c ?? null) : null,
 			amount: Number(p.Amount__c ?? 0),
-			status: mapStatus(p.Status__c, isBalance),
+			status: inFlightStatus(mapStatus(p.Status__c, isBalance), stripeSync.payments.get(p.Id)),
 			statusRaw: p.Status__c ?? 'Pending',
 			// Paid → when it was paid; not paid yet → its Payment_Date__c (the due date); else when the record was created.
 			date: (p.PaidAt__c || p.Payment_Date__c || p.CreatedDate).slice(0, 10),
@@ -234,7 +246,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 		receiptEmail: user.email as string | null,
 		contracts: rows.map((r) => shapeContract(r, linesBy.get(r.id) ?? [], r.sfdc_service_contract_id ? sfNames.get(r.sfdc_service_contract_id) ?? null : null)),
 		payments,
-		paymentsError
+		paymentsError,
+		processingOrders: stripeSync.orders.map((o) => ({
+			amount: o.amountCents / 100, currency: o.currency.toUpperCase(), startedAt: o.kind === 'processing' ? o.startedAt : ''
+		}))
 	};
 };
 

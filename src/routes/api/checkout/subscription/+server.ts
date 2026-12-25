@@ -8,7 +8,7 @@
  * (previously "subscription" only meant a 12-month local/Salesforce
  * contract paid once).
  *
- * Body: { "pricebookEntryId": "01u…" } — the subscription belongs to the ACCOUNT
+ * Body: { "pricebookEntryId": "01u…", "method": "card" | "us_bank_account" } — a card adds the processing fee; — the subscription belongs to the ACCOUNT
  * and covers every store on it.
  */
 import { json, error } from '@sveltejs/kit';
@@ -19,9 +19,13 @@ import { standardPlanBlock } from '$lib/server/custom_billing';
 import { getCatalogProduct } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
 import { sql } from '$lib/server/db';
+import { isSubscriptionMethod } from '$lib/payments/fees';
+import { subscriptionFee, subscriptionLineItems } from '$lib/server/payments/subscription_fee';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
 
 interface Body {
 	pricebookEntryId?: string;
+	method?: string;
 }
 
 export const POST: RequestHandler = async ({ request, locals, url }) => {
@@ -45,6 +49,14 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 	`;
 	if (!accountRow?.account_id) throw error(400, 'User has no account.');
 
+	// Without a choice it is a card, so the fee is never skipped.
+	const method = isSubscriptionMethod(body.method) ? body.method : 'card';
+
+	// A bank payment for a plan takes days; a second checkout would bill the client twice.
+	if ((await syncStripePayments(accountRow.account_id)).plan) {
+		throw error(409, 'A payment for a plan is already processing. Bank payments can take several business days.');
+	}
+
 	const blocked = await standardPlanBlock(accountRow.account_id);
 	if (blocked) throw error(409, blocked);
 
@@ -62,24 +74,17 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 	// localhost in an environment where neither is configured.
 	const origin = url.origin;
 
+	const currency = (product.currency || 'USD').toLowerCase();
+	const baseCents = Math.round(product.unitPrice * 100);
+	const fee = subscriptionFee(baseCents, method);
+	const feeMetadata = { fee_cents: String(fee.feeCents), fee_method: method };
+
 	try {
 		const session = await getStripe().checkout.sessions.create({
 			mode: 'subscription',
 			customer: customerResult.customerId,
-			line_items: [
-				{
-					price_data: {
-						currency: (product.currency || 'USD').toLowerCase(),
-						unit_amount: Math.round(product.unitPrice * 100),
-						recurring: { interval: 'year' },
-						product_data: {
-							name: product.name,
-							description: product.description ?? undefined
-						}
-					},
-					quantity: 1
-				}
-			],
+			payment_method_types: [method],
+			line_items: subscriptionLineItems({ currency, interval: 'year', name: product.name, description: product.description, baseCents, fee }),
 			success_url: `${origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
 			cancel_url: `${origin}/accounts/subscription`,
 			metadata: {
@@ -88,14 +93,16 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 				account_id: accountRow.account_id,
 				pricebook_entry_id: product.pricebookEntryId,
 				product_id: product.productId,
-				pricebook2_id: product.pricebook2Id
+				pricebook2_id: product.pricebook2Id,
+				...feeMetadata
 			},
 			subscription_data: {
 				metadata: {
 					kind: 'subscription',
 					user_id: locals.user.id,
 					account_id: accountRow.account_id,
-						pricebook_entry_id: product.pricebookEntryId
+					pricebook_entry_id: product.pricebookEntryId,
+					...feeMetadata
 				}
 			}
 		});
