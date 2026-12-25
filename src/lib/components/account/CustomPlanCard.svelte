@@ -49,7 +49,11 @@
 				{#if o.services.length}<br />Services: {o.services.join(', ')}{/if}
 			</p>
 		</div>
-		<a class="btn btn-primary" data-mutates href={`/payments/subscribe/${o.paymentId}`}>Start subscription</a>
+		{#if o.processing}
+			<a class="btn btn-outline" href={`/payments/subscribe/${o.paymentId}`}>Payment processing</a>
+		{:else}
+			<a class="btn btn-primary" data-mutates href={`/payments/subscribe/${o.paymentId}`}>Start subscription</a>
+		{/if}
 	</section>
 {:else if plan?.endedOn}
 	<p class="ended">Your custom plan ended on {formatDay(plan.endedOn)}.</p>

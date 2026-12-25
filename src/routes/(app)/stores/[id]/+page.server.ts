@@ -22,6 +22,7 @@ import { fail, redirect, error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { sql } from '$lib/server/db';
 import { accountContracts } from '$lib/server/admin/billing';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
 import {
 	updateSalesforceStore,
 	createSalesforceStore,
@@ -389,6 +390,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 /** Contracts bought for this store and their payments (Salesforce Payment__c), shown as tabs next to the cases. */
 async function storeBilling(accountId: string, storeId: string) {
 	try {
+		const stripeSync = await syncStripePayments(accountId);
 		const { contracts, paymentsError } = await accountContracts(accountId, { storeId });
 		return {
 			billingError: paymentsError,
@@ -406,7 +408,7 @@ async function storeBilling(accountId: string, storeId: string) {
 			storePayments: contracts
 				.flatMap((c) => c.payments.map((p) => ({ ...p, contractRef: c.ref })))
 				.sort((a, b) => b.date.localeCompare(a.date))
-				.map((p) => ({ key: p.key, sfId: p.sfId, name: p.name, contractId: p.contractId, contractRef: p.contractRef, kind: p.kind, amount: p.amount, status: p.status, date: p.date, isLine: p.isLine }))
+				.map((p) => ({ key: p.key, sfId: p.sfId, name: p.name, contractId: p.contractId, contractRef: p.contractRef, kind: p.kind, amount: p.amount, status: p.sfId && p.status !== 'paid' && stripeSync.payments.has(p.sfId) ? ('processing' as const) : p.status, date: p.date, isLine: p.isLine }))
 		};
 	} catch {
 		return { billingError: 'Could not load contracts and payments right now.', contracts: [], storePayments: [] };

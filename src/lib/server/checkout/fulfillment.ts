@@ -33,6 +33,7 @@ import {
 	type CatalogProduct
 } from '$lib/server/salesforce';
 import { logError, describeError } from '$lib/server/error_log';
+import { feeCentsOf } from '$lib/server/payments/subscription_fee';
 
 const SERVICE_TERM_MONTHS = 3;
 const SUBSCRIPTION_TERM_MONTHS = 12;
@@ -612,7 +613,8 @@ export async function persistSubscriptionContract(
 	const startDate = paidAt;
 	const endDate = new Date(paidAt.getTime());
 	endDate.setUTCMonth(endDate.getUTCMonth() + SUBSCRIPTION_TERM_MONTHS);
-	const amountCents = session.amount_total ?? Math.round(product.unitPrice * 100);
+	// The plan price; the pass-through card fee is not revenue.
+	const amountCents = session.amount_total != null ? session.amount_total - feeCentsOf(meta) : Math.round(product.unitPrice * 100);
 	const currency = (session.currency || 'usd').toUpperCase();
 
 	let localContractId: string | null;

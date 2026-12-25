@@ -61,11 +61,17 @@ URL `<origin>/api/stripe/webhook`, signing secret in `STRIPE_WEBHOOK_SECRET`. En
 | `payment_intent.succeeded` | Stores a one-off purchase if the customer never reached `/checkout/success`; records deposit-balance payments |
 | `checkout.session.completed` | Stores a recurring subscription if the customer never reached `/checkout/success` |
 | `checkout.session.async_payment_succeeded` | The same, for payment methods that settle after checkout (e.g. bank debits) |
+| `checkout.session.async_payment_failed` | A subscription's first bank payment failed: it is cancelled so the client can retry |
+| `payment_intent.payment_failed` | Logs a failed one-time or balance payment |
 | `customer.subscription.updated` | Cancellation requested or withdrawn |
 | `customer.subscription.deleted` | Subscription ended |
 | `invoice.payment_succeeded` | Subscription renewal payments |
 
 Locally: `stripe listen --forward-to localhost:5173/api/stripe/webhook` and use the secret it prints.
+
+Payment pages (Payments, pay, subscribe, account, dashboard, store) also read Stripe when they load, so a settled
+bank payment is recorded on the next visit even if a webhook was missed. The webhook is still needed to record it
+when nobody visits.
 
 A purchase the webhook cannot store (e.g. the Salesforce price book is unreadable) fails the delivery, and Stripe
 retries it. Once the contract exists in the app, a failed Salesforce write is **not** retried: the contract shows

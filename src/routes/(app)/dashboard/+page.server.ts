@@ -30,6 +30,7 @@ import {
 } from '$lib/server/salesforce';
 import { isSalesforceId } from '$lib/server/salesforce/soql';
 import { listOutstandingContracts } from '$lib/server/payments/outstanding';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
 import { sanitizeMessageHtml } from '$lib/server/sanitize';
 
 const RECENT_CASES_LIMIT = 6;
@@ -316,7 +317,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	let outstanding: Awaited<ReturnType<typeof listOutstandingContracts>> = [];
 	try {
+		const stripeSync = account ? await syncStripePayments(account.id) : null;
 		outstanding = await listOutstandingContracts(account?.sfdc_account_id ?? null);
+		for (const p of outstanding.flatMap((c) => c.payments)) p.processing = !!stripeSync?.payments.has(p.id);
 	} catch {
 		outstanding = []; // best-effort: never break the dashboard
 	}

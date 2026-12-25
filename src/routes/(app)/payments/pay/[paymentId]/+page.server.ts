@@ -5,6 +5,7 @@ import { sql } from '$lib/server/db';
 import { stripeFee } from '$lib/server/payments/fees';
 import { getOwnedPayment, STATUS_REQUEST } from '$lib/server/payments/balance';
 import { isSubscriptionContract } from '$lib/server/salesforce/contract-type';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
 import { lastFailure, listBalanceIntents, pendingPayment, type PendingPayment } from '$lib/server/payments/balance_state';
 
 /** What Stripe already holds for this record. Informational: the intent endpoint enforces it. */
@@ -29,6 +30,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	if (!u?.account_id) throw error(403, 'No account.');
 	let owned;
 	let subscription = false;
+	// Records a payment that settled since the last visit, before Salesforce is read.
+	await syncStripePayments(u.account_id);
 	try {
 		owned = await getOwnedPayment(u.account_id, params.paymentId);
 		const contract = owned?.payment.Service_Contract__c;

@@ -31,6 +31,8 @@ import { listSubscriptions } from '$lib/server/salesforce';
 import { getAccountSubscription } from '$lib/server/subscription';
 import { loadCustomSubscriptionState } from '$lib/server/custom_subscription';
 import { loadAccountCustomPlan } from '$lib/server/custom_billing';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
+import { stripeFee } from '$lib/server/payments/fees';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
 import {
 	createAccountTeamUser,
@@ -123,6 +125,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 	`;
 
 	// Fetch in parallel — each side can succeed or fail independently.
+	// First, so a plan whose bank payment has cleared shows as active.
+	const stripeSync = user.account_id ? await syncStripePayments(user.account_id) : null;
 	const subscription = user.account_id ? await getAccountSubscription(user.account_id) : null;
 
 	const [accountResult, contactResult, contactRows] = await Promise.all([
@@ -151,6 +155,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 		user.account_id ? loadAccountCustomPlan(user.account_id) : Promise.resolve(null)
 	]);
 
+	if (customPlan?.offer && stripeSync?.payments.has(customPlan.offer.paymentId)) customPlan.offer.processing = true;
+	const cardFees = Object.fromEntries(categories.flatMap((c) => c.products.map((p) => [p.pricebookEntryId, stripeFee(p.unitPrice)])));
+
 	// Account-level messages (Case_Message__c.Account__c). Streamed so the Account page
 	// renders immediately and the conversation panel shows its own loading state.
 	const accountConversation = resolveAccountScope(user)
@@ -161,6 +168,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 		accountConversation,
 		plans: {
 			categories,
+			cardFees,
+			planProcessing: !!stripeSync?.plan,
 			storeCount: stores.length,
 			stores: stores.map((s) => ({ id: s.id, name: s.name })),
 			custom,

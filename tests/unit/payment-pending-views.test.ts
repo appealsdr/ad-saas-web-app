@@ -7,6 +7,7 @@ vi.mock('$components/layout/Topbar.svelte', () => ({ default: () => {} }));
 
 import PayPage from '../../src/routes/(app)/payments/pay/[paymentId]/+page.svelte';
 import SuccessPage from '../../src/routes/checkout/success/+page.svelte';
+import SubscribePage from '../../src/routes/(app)/payments/subscribe/[paymentId]/+page.svelte';
 
 const text = (c: unknown, data: Record<string, unknown>) =>
 	render(c as never, { props: { data } } as never).body.replace(/<!--.*?-->|<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -44,5 +45,22 @@ describe('checkout result page', () => {
 		const out = render(SuccessPage as never, { props: { data: { paymentStatus: 'requires_action', verification: { url: 'https://payments.stripe.com/verify/x' } } } } as never).body;
 		expect(out).toContain('href="https://payments.stripe.com/verify/x"');
 		expect(out).toContain('Verify your bank account');
+	});
+});
+
+describe('subscribe page', () => {
+	const offer = { status: 'ready', paymentId: 'a0U', paymentName: 'PN-1', contractId: '810', contractName: 'Ads', startDate: null, endDate: null, amount: 880, currency: 'USD', services: [], replacesPlan: null };
+	const subscribe = (over: Record<string, unknown> = {}) => text(SubscribePage, { offer, cardFee: 26.6, inFlight: null, lastFailure: null, ...over });
+
+	it('shows the card fee in the monthly total, with a fee-free bank option', () => {
+		const out = subscribe();
+		expect(out).toContain('$26.60 processing fee');
+		expect(out).toContain('US bank account (no fee)');
+		expect(out).toContain('Subscribe · $906.60/month');
+	});
+	it('offers no second payment while a bank payment is processing', () => {
+		const out = subscribe({ inFlight: { kind: 'processing', startedAt: '2026-12-25T16:33:49Z' } });
+		expect(out).toContain("Please don't pay again.");
+		expect(out).not.toContain('Subscribe ·');
 	});
 });

@@ -17,6 +17,8 @@ export interface OutstandingPayment {
 	status: string;
 	/** Only 'Request Payment' can be paid right now. */
 	payable: boolean;
+	/** A bank payment for it is on its way. */
+	processing?: boolean;
 	dueDate: string | null;
 }
 export interface OutstandingContract {

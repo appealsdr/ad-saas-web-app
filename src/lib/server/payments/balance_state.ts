@@ -21,8 +21,8 @@ export const PENDING_MESSAGE: Record<PendingPayment['kind'], string> = {
 	verification: 'A bank payment for this balance is waiting for your bank account to be verified.'
 };
 
-/** The PaymentIntents of one Payment__c, newest first. Lists (not searches): search results lag behind. */
-export async function listBalanceIntents(customerId: string, paymentId: string): Promise<Stripe.PaymentIntent[]> {
+/** Every recent PaymentIntent of a customer, newest first. Lists (not searches): search results lag behind. */
+export async function listCustomerIntents(customerId: string): Promise<Stripe.PaymentIntent[]> {
 	const gte = Math.floor(Date.now() / 1000) - LOOKBACK_DAYS * 86_400;
 	const found: Stripe.PaymentIntent[] = [];
 	let after: string | undefined;
@@ -31,10 +31,15 @@ export async function listBalanceIntents(customerId: string, paymentId: string):
 			customer: customerId, created: { gte }, limit: 100, expand: ['data.latest_charge'],
 			...(after ? { starting_after: after } : {})
 		});
-		found.push(...page.data.filter((i) => i.metadata?.kind === 'balance' && i.metadata.payment_id === paymentId));
+		found.push(...page.data);
 		after = page.data.at(-1)?.id;
 		if (!page.has_more || !after) return found;
 	}
+}
+
+/** The PaymentIntents of one Payment__c, newest first. */
+export async function listBalanceIntents(customerId: string, paymentId: string): Promise<Stripe.PaymentIntent[]> {
+	return (await listCustomerIntents(customerId)).filter((i) => i.metadata?.kind === 'balance' && i.metadata.payment_id === paymentId);
 }
 
 /** Where to send the client to verify their bank account, when that is what the payment is waiting for. */
