@@ -121,7 +121,11 @@
 						<div class="out-row">
 							<span>{p.description ?? p.name}{p.dueDate ? ` · due ${p.dueDate}` : ''}</span>
 							<span>${p.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-							<a class="btn btn-primary btn-sm" href={`/payments/pay/${p.id}`}>Pay</a>
+							{#if p.processing}
+								<a class="btn btn-outline btn-sm" href={`/payments/pay/${p.id}`}>Processing</a>
+							{:else}
+								<a class="btn btn-primary btn-sm" href={`/payments/pay/${p.id}`}>Pay</a>
+							{/if}
 						</div>
 					{/each}
 				</div>

@@ -17,7 +17,9 @@
 		due: { label: 'Due', group: 'active', bg: '#FEF3C7', fg: '#92400e', seg: '#F59E0B', dateLabel: 'Created' },
 		closed: { label: 'Closed', group: 'finished', bg: '#F1F5F9', fg: '#475569', seg: '#B8C0CC', dateLabel: 'Closed' },
 		inactive: { label: 'Not Active', group: 'active', bg: '#F1F5F9', fg: '#475569', seg: '#B8C0CC', dateLabel: 'Not payable yet' },
-		ready: { label: 'Ready to pay', group: 'active', bg: '#DBEAFE', fg: '#1d4ed8', seg: '#3B82F6', dateLabel: 'Ready' }
+		ready: { label: 'Ready to pay', group: 'active', bg: '#DBEAFE', fg: '#1d4ed8', seg: '#3B82F6', dateLabel: 'Ready' },
+		processing: { label: 'Processing', group: 'active', bg: '#EDE9FE', fg: '#6d28d9', seg: '#8B5CF6', dateLabel: 'Payment sent' },
+		verify: { label: 'Verify bank', group: 'active', bg: '#FEF3C7', fg: '#92400e', seg: '#F59E0B', dateLabel: 'Waiting for verification' }
 	} as const;
 	const FILTERS = [['all', 'All'], ['active', 'Active'], ['finished', 'Finished']] as const;
 
@@ -73,6 +75,7 @@
 
 	$: paidSum = topPays.filter((p) => p.status === 'paid').reduce((n, p) => n + p.amount, 0);
 	$: owedSum = topPays.filter((p) => p.status === 'due' || p.status === 'action' || p.status === 'ready').reduce((n, p) => n + p.amount, 0);
+	$: processingSum = topPays.filter((p) => p.status === 'processing' || p.status === 'verify').reduce((n, p) => n + p.amount, 0);
 	$: deferredSum = topPays.filter((p) => p.status === 'inactive').reduce((n, p) => n + p.amount, 0);
 	$: actionP = topPays.find((p) => p.status === 'action');
 	$: nextDue = topPays.filter((p) => p.status === 'due' || p.status === 'ready').sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -174,12 +177,17 @@
 			<div class="hstat">
 				<span class="hstat-label">Outstanding</span>
 				<span class="hstat-val">{usd(owedSum)}</span>
-				<span class="hstat-sub">{nextDue ? `Next ${usd(nextDue.amount)} · ${fmtDate(nextDue.date)}` : 'Nothing due today'}{deferredSum ? ` · ${usd(deferredSum)} not active yet` : ''}</span>
+				<span class="hstat-sub">{nextDue ? `Next ${usd(nextDue.amount)} · ${fmtDate(nextDue.date)}` : 'Nothing due today'}{processingSum ? ` · ${usd(processingSum)} processing` : ''}{deferredSum ? ` · ${usd(deferredSum)} not active yet` : ''}</span>
 			</div>
 		</div>
 	</section>
 
 	{#if flash}<div class="adm-flash ok" role="status">{flash}</div>{/if}
+	{#each data.processingOrders as o}
+		<div class="split-note" role="status">
+			<strong>Your {usd(o.amount)} order payment is processing.</strong> Bank payments can take several business days. Your services appear here once it clears — please don't order or pay again.
+		</div>
+	{/each}
 	{#if data.payments.some((p) => p.status === 'inactive' || p.status === 'ready')}
 		<div class="split-note" role="note">
 			<strong>Some of your services are paid in several payments.</strong>
@@ -335,6 +343,10 @@
 				</div>
 				{#if ip.status === 'action'}
 					<div class="note bad">This payment failed. Our team will reach out, or contact support to retry it.</div>
+				{:else if ip.status === 'processing'}
+					<div class="note info">Your payment is processing. Bank payments can take several business days, and this shows as Paid once it clears. Please don't pay again.</div>
+				{:else if ip.status === 'verify'}
+					<div class="note info">Your bank account needs to be verified to finish this payment. <a href={`/payments/pay/${ip.sfId}`}>See how →</a></div>
 				{:else if ip.status === 'due'}
 					<div class="note info">This payment is {ip.statusRaw.toLowerCase()} in Salesforce and will be collected per your payment plan.</div>
 				{/if}

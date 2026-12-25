@@ -3,7 +3,8 @@
 	import CustomPricingBox from './CustomPricingBox.svelte';
 	import type { CustomSubscriptionState } from '$lib/custom-subscription';
 	import CustomPlanCard from './CustomPlanCard.svelte';
-	import type { AccountCustomPlan } from '$lib/custom-billing';
+	import { formatMoney, type AccountCustomPlan } from '$lib/custom-billing';
+	import type { SubscriptionMethod } from '$lib/payments/fees';
 
 	export let categories: { category: string; products: any[] }[];
 	export let activePlanEntryId: string | null;
@@ -17,6 +18,12 @@
 	export let customPlan: AccountCustomPlan | null = null;
 	export let activePlanIsCustom = false;
 	export let activePlanPrice: number | null = null;
+	/** Card processing fee per plan, by pricebook entry id. */
+	export let cardFees: Record<string, number> = {};
+	/** A plan was bought by bank payment that has not cleared yet. */
+	export let planProcessing = false;
+
+	let method: SubscriptionMethod = 'card';
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -53,7 +60,7 @@
 			const res = await fetch('/api/checkout/subscription', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ pricebookEntryId })
+				body: JSON.stringify({ pricebookEntryId, method })
 			});
 			if (!res.ok) throw new Error((await res.text()) || 'Could not start checkout.');
 			const body = (await res.json()) as { url: string };
@@ -133,6 +140,15 @@
 		{#if rows.length === 0}
 			<div class="empty">No subscription plans available right now.</div>
 		{:else}
+			{#if planProcessing}
+				<div class="active-banner" role="status">Your plan payment is processing. Bank payments can take several business days — please don't pay again.</div>
+			{:else}
+				<fieldset class="methods">
+					<legend>Pay by</legend>
+					<label><input type="radio" bind:group={method} value="card" /> Card (processing fee added)</label>
+					<label><input type="radio" bind:group={method} value="us_bank_account" /> US bank account (no fee)</label>
+				</fieldset>
+			{/if}
 			<div class="plans">
 				{#each rows as r (r.pricebookEntryId)}
 					{@const isCurrent = r.pricebookEntryId === activePlanEntryId}
@@ -141,9 +157,12 @@
 						<div class="plan-name">{r.name}</div>
 						{#if r.description}<div class="plan-desc">{r.description}</div>{/if}
 						<div class="plan-price">{formatPrice(r.unitPrice, r.currency)}<span class="plan-price-unit">/year</span></div>
-						<div class="plan-price-monthly">works out to {formatPrice(r.unitPrice / 12, r.currency)} a month</div>
+						<div class="plan-price-monthly">
+							works out to {formatPrice(r.unitPrice / 12, r.currency)} a month
+							{#if method === 'card' && cardFees[r.pricebookEntryId]}<br />+ {formatMoney(cardFees[r.pricebookEntryId], r.currency)}/year card processing fee{/if}
+						</div>
 						<button type="button" data-mutates class="btn {isCurrent ? 'btn-outline' : 'btn-primary'} btn-full"
-							disabled={isCurrent || busy || standardLocked} on:click={() => subscribe(r.pricebookEntryId)}>
+							disabled={isCurrent || busy || standardLocked || planProcessing} on:click={() => subscribe(r.pricebookEntryId)}>
 							{isCurrent ? "You're on this plan" : standardLocked ? 'Unavailable with custom plan' : busy ? 'Loading…' : `Switch to ${r.name}`}
 						</button>
 					</div>
@@ -181,6 +200,8 @@
 	}
 	.alert-error { background: #fee2e2; border: 1px solid #fca5a5; color: #b91c1c; border-radius: 9px; padding: 12px 16px; font-size: 13px; }
 
+	.methods { border: none; padding: 0; margin: 0 0 14px; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--navy); }
+	.methods legend { float: left; margin-right: 18px; font-weight: 700; }
 	.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; align-items: stretch; }
 
 	.plan-card {

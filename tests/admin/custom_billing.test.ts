@@ -66,6 +66,7 @@ import { createBalanceIntent, type OwnedPayment } from '$lib/server/payments/bal
 import { getAccountSubscription } from '$lib/server/subscription';
 import { handleSubscriptionEnded, handleSubscriptionUpdated } from '$lib/server/subscription_lifecycle';
 import { load as loadPaymentsPage } from '../../src/routes/(app)/payments/+page.server';
+import { syncStripePayments } from '$lib/server/payments/reconcile';
 import { applyCustomRenewal, getSubscriptionOffer, loadAccountCustomPlan, persistCustomSubscription, standardPlanBlock, startCustomSubscription } from '$lib/server/custom_billing';
 
 const d = describe.skipIf(!hasDb);
@@ -169,7 +170,7 @@ d('starting a custom subscription', () => {
 	});
 	it('returns the page already open instead of a second one', async () => {
 		const t = await setup();
-		m.sessions.push({ id: 'cs_open', status: 'open', url: 'https://stripe.test/open', amount_total: 88000, metadata: session(t).metadata });
+		m.sessions.push({ id: 'cs_open', status: 'open', url: 'https://stripe.test/open', amount_total: 90660, metadata: { ...session(t).metadata, fee_method: 'card' } });
 		expect(await startCustomSubscription(t.account.id, t.buyer, t.first.Id, 'https://app.test')).toEqual({ url: 'https://stripe.test/open' });
 		expect(m.stripe.checkout.sessions.create).not.toHaveBeenCalled();
 	});
@@ -307,5 +308,103 @@ d('renewals and endings', () => {
 		await handleSubscriptionEnded(s.subscription);
 		await persistCustomSubscription(s);
 		expect(await getAccountSubscription(t.account.id)).toBeNull();
+	});
+});
+
+d('card processing fee on a subscription', () => {
+	const start = async (method: 'card' | 'us_bank_account') => {
+		const t = await setup();
+		await startCustomSubscription(t.account.id, t.buyer, t.first.Id, 'https://app.test', method);
+		return m.stripe.checkout.sessions.create.mock.calls[0][0];
+	};
+	it('adds the fee as its own monthly line for a card', async () => {
+		const args = await start('card');
+		expect(args.payment_method_types).toEqual(['card']);
+		expect(args.line_items.map((l: any) => [l.price_data.unit_amount, l.price_data.recurring.interval])).toEqual([[88000, 'month'], [2660, 'month']]);
+		expect(args.subscription_data.metadata).toMatchObject({ amount_cents: '88000', fee_cents: '2660', fee_method: 'card' });
+	});
+	it('charges none for a bank account', async () => {
+		const args = await start('us_bank_account');
+		expect(args.payment_method_types).toEqual(['us_bank_account']);
+		expect(args.line_items).toHaveLength(1);
+		expect(args.subscription_data.metadata.fee_cents).toBe('0');
+	});
+	it('records the price, not the fee, on the first payment and on renewals', async () => {
+		const t = await setup();
+		const s = session(t, { amount_total: 90660 });
+		s.metadata.fee_cents = '2660';
+		await persistCustomSubscription(s);
+		expect(t.first).toMatchObject({ Status__c: 'Paid', Total_Paid__c: 880 });
+		expect(await local(t)).toMatchObject({ amount_cents: '88000' });
+		m.stripe.invoices.retrieve.mockResolvedValue({ payments: { data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_fee_' + uniq() } }] } });
+		const renewal = invoice(s.subscription, 90660);
+		renewal.parent.subscription_details.metadata.fee_cents = '2660';
+		await applyCustomRenewal(renewal, 'evt_fee');
+		expect(t.second).toMatchObject({ Status__c: 'Paid', Total_Paid__c: 880 });
+		expect(m.created).toHaveLength(0);
+	});
+});
+
+d('a subscription paid from a bank account, without the webhook', () => {
+	async function checkedOut(paymentStatus: 'paid' | 'unpaid', intentStatus: string) {
+		const t = await setup();
+		await sql`UPDATE accounts SET stripe_customer_id = ${'cus_' + uniq()} WHERE id = ${t.account.id}`;
+		const id = 'sub_' + uniq();
+		m.sessions.push(session(t, { mode: 'subscription', payment_status: paymentStatus, subscription: { id, status: 'active' }, invoice: 'in_' + id, created: 1_900_000_000 }));
+		m.stripe.paymentIntents.retrieve.mockImplementation(async (pi: string) => ({ id: pi, status: intentStatus, amount: 88000, currency: 'usd', metadata: {}, created: 1_900_000_000, latest_charge: null, payment_method: 'pm_1' }));
+		m.stripe.subscriptions.retrieve.mockResolvedValue({ status: 'active' });
+		m.stripe.invoices.voidInvoice = vi.fn(async () => ({}));
+		return { ...t, sub: id };
+	}
+	const page = async (t: Setup) => (await loadPaymentsPage({ locals: { user: t.buyer } } as never)) as { payments: { sfId: string; status: string }[] };
+	const statusOf = async (t: Setup) => (await page(t)).payments.find((p) => p.sfId === t.first.Id)!.status;
+
+	it('shows Processing, with nothing to pay, while the money is on its way', async () => {
+		const t = await checkedOut('unpaid', 'processing');
+		expect(await statusOf(t)).toBe('processing');
+		expect(t.first.Status__c).toBe('Request Payment');
+		expect(m.stripe.subscriptions.cancel).not.toHaveBeenCalled();
+	});
+	it('marks it Paid on the next visit once it settles, only once and without charging', async () => {
+		const t = await checkedOut('paid', 'succeeded');
+		expect(await statusOf(t)).toBe('paid');
+		await syncStripePayments(t.account.id);
+		expect(m.updated.filter((u) => u.object === 'Payment__c' && u.body.Status__c === 'Paid')).toHaveLength(1);
+		expect(m.stripe.checkout.sessions.create).not.toHaveBeenCalled();
+		expect(await local(t)).toMatchObject({ status: 'active', sync_status: 'synced', stripe_subscription_id: t.sub });
+	});
+	it('ends a subscription whose bank payment failed, so it can be started again', async () => {
+		const t = await checkedOut('unpaid', 'requires_payment_method');
+		expect(await statusOf(t)).toBe('ready');
+		expect(m.stripe.subscriptions.cancel).toHaveBeenCalledWith(t.sub);
+		expect(t.first.Status__c).toBe('Request Payment');
+	});
+	it('still renders when Stripe cannot be read', async () => {
+		const t = await checkedOut('paid', 'succeeded');
+		m.stripe.checkout.sessions.list.mockRejectedValue(new Error('down'));
+		expect(await statusOf(t)).toBe('ready');
+	});
+});
+
+d('a deposit balance paid from a bank account, without the webhook', () => {
+	async function started(status: string) {
+		const t = await setup('Payment');
+		await sql`UPDATE accounts SET stripe_customer_id = ${'cus_' + uniq()} WHERE id = ${t.account.id}`;
+		const pi = { id: 'pi_bal_' + uniq(), status, amount: 88000, currency: 'usd', created: 1_900_000_000, latest_charge: null, payment_method: 'pm_1', metadata: { kind: 'balance', payment_id: t.first.Id, account_id: t.account.id, base_cents: '88000' } };
+		m.stripe.paymentIntents.list.mockResolvedValue({ data: [pi], has_more: false });
+		m.stripe.paymentIntents.retrieve.mockResolvedValue(pi);
+		return t;
+	}
+	it('is reported as processing until it settles', async () => {
+		const t = await started('processing');
+		expect((await syncStripePayments(t.account.id)).payments.get(t.first.Id)).toMatchObject({ kind: 'processing' });
+		expect(t.first.Status__c).toBe('Request Payment');
+	});
+	it('is marked Paid once it has, and only once', async () => {
+		const t = await started('succeeded');
+		await syncStripePayments(t.account.id);
+		await syncStripePayments(t.account.id);
+		expect(t.first.Status__c).toBe('Paid');
+		expect(m.updated.filter((u) => u.object === 'Payment__c')).toHaveLength(1);
 	});
 });
