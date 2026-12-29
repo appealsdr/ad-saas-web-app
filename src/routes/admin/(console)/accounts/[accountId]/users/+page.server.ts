@@ -7,6 +7,7 @@ import { setSessionCookie } from '$lib/server/auth/cookie';
 import { recordAudit } from '$lib/server/admin/audit';
 import { requireReason } from '$lib/server/admin/actions';
 import type { Actions, PageServerLoad } from './$types';
+import { listAssistantStores, setAssistantStores } from '$lib/server/admin/assistant_stores';
 import { workspace } from '$lib/server/admin/workspace';
 import { sfExisting, sfState } from '$lib/server/admin/sf_sync';
 import { resyncAction } from '$lib/server/admin/resync_action';
@@ -21,7 +22,9 @@ export const load: PageServerLoad = async (event) => {
 	const links = await sql<{ id: string; sfdc_contact_id: string | null }[]>`SELECT id, sfdc_contact_id FROM users WHERE account_id = ${accountId}`;
 	const linkBy = new Map(links.map((l) => [l.id, l.sfdc_contact_id]));
 	const existing = await sfExisting('Contact', links.map((l) => l.sfdc_contact_id));
+	const assistantStores = await listAssistantStores(accountId);
 	return {
+		assistantStores,
 		users: await Promise.all(users.map(async (u) => ({ ...u, sfdc_contact_id: linkBy.get(u.id) ?? null, sfState: sfState(linkBy.get(u.id), existing), sfUrl: await salesforceUrl('Contact', linkBy.get(u.id)) }))),
 		canManage: roleHas(staff.role, 'users.manage'),
 		canSync: roleHas(staff.role, 'accounts.update')
@@ -87,6 +90,25 @@ export const actions: Actions = {
 		throw redirect(303, '/dashboard');
 	},
 	resync: resyncAction,
+	/** Set which stores an assistant can open. */
+	assistant_stores: async (event) => {
+		const { staff, accountId } = await workspace(event, 'users.manage');
+		const d = await event.request.formData();
+		const userId = String(d.get('userId') ?? '');
+		const storeIds = d.getAll('storeId').map(String);
+		if (!isUuid(userId) || !storeIds.every(isUuid)) return fail(400, { error: 'Invalid request.' });
+		try {
+			const r = await setAssistantStores(
+				{ actor: auditActor(staff), ip: clientIp(event) },
+				accountId, userId, storeIds,
+				String(d.get('reason') ?? '')
+			);
+			return { ok: r.message };
+		} catch (e) {
+			if (e instanceof ActionError) return fail(e.status, { error: e.message, userId });
+			throw e;
+		}
+	},
 	manage: async (event) => {
 		const { staff, accountId } = await workspace(event, 'users.manage');
 		const d = await event.request.formData();

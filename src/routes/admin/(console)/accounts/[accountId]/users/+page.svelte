@@ -12,7 +12,7 @@
 	type U = PageData['users'][number];
 	$: fmt = (d: Date | string | null) => (d ? $fmtT(d) : 'never');
 	const isLocked = (d: Date | string | null) => !!d && new Date(d) > new Date();
-	const ROLE: Record<string, [string, string]> = { owner: ['#E0E7FF', '#3730A3'], admin: ['#DBEAFE', '#1d4ed8'], member: ['#F1F5F9', '#475569'] };
+	const ROLE: Record<string, [string, string]> = { owner: ['#E0E7FF', '#3730A3'], admin: ['#DBEAFE', '#1d4ed8'], member: ['#F1F5F9', '#475569'], assistant: ['#FEF3C7', '#92400e'] };
 	const SF = { synced: ['Synced', '#DCFCE7', '#15803d'], not_in_sf: ['Not in Salesforce', '#FEE2E2', '#b91c1c'], unknown: ['Unknown', '#FEF3C7', '#92400e'] } as const;
 	const FILTERS = [['all', 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['locked', 'Locked'], ['sf', 'Not in Salesforce']] as const;
 
@@ -24,6 +24,23 @@
 	};
 	let modal: M | null = null;
 	let showCreate = false;
+
+	let storesFor: U | null = null;
+	let picked: string[] = [];
+	let storesReason = '';
+	let savingStores = false;
+	$: attachedTo = (userId: string) => data.assistantStores.attached[userId] ?? {};
+	$: storeNames = (userId: string) => data.assistantStores.stores.filter((s) => s.id in attachedTo(userId)).map((s) => s.name);
+	$: was = storesFor ? Object.keys(attachedTo(storesFor.id)) : [];
+	$: storesChanged = picked.length !== was.length || picked.some((id) => !was.includes(id));
+	$: casesLost = storesFor
+		? Object.entries(attachedTo(storesFor.id)).reduce((n, [id, cases]) => n + (picked.includes(id) ? 0 : cases), 0)
+		: 0;
+	function openStores(u: U) {
+		storesFor = u;
+		picked = Object.keys(attachedTo(u.id));
+		storesReason = '';
+	}
 	let createEmail = '';
 	let createName = '';
 	let createRole = 'member';
@@ -50,6 +67,9 @@
 		return [
 			{ label: 'View', icon: '👁', href: `${rbase}/${u.id}` },
 			{ label: 'Edit', icon: '✏️', href: data.canSync ? `${rbase}/${u.id}?edit=1` : undefined, disabled: !data.canSync || staff, title: staff ? 'Managed under Staff' : undefined },
+			...(u.role === 'assistant'
+				? [{ label: 'Manage stores', icon: '🏬', disabled: !can, title: why, run: () => openStores(u) }]
+				: []),
 			{ label: 'View in Salesforce', icon: '↗', href: u.sfUrl ?? undefined, disabled: !u.sfUrl, title: u.sfUrl ? undefined : 'No linked Salesforce record' },
 			{ label: 'Open read-only view', icon: '🔍', disabled: !can || !u.is_active, title: !u.is_active ? 'User is suspended' : why,
 				run: () => (modal = { kind: 'reason', user: u, title: 'View as this user (read-only)', body: 'Opens their account exactly as they see it for 30 minutes, with every change blocked. Requires a recent MFA check and is logged with your reason.', action: '?/impersonate', hidden: { userId: u.id }, submit: 'Open read-only view', native: true }) },
@@ -116,6 +136,7 @@
 							<td>
 								<span class="chip" style="background:{r[0]};color:{r[1]}">{u.role}</span>
 								{#if u.is_staff}<div class="adm-muted">platform staff</div>{/if}
+								{#if u.role === 'assistant'}<div class="adm-muted">{storeNames(u.id).join(', ') || 'No stores'}</div>{/if}
 							</td>
 							<td>
 								<span class="chip" style="background:{u.is_active ? '#DCFCE7' : '#F1F5F9'};color:{u.is_active ? '#15803d' : '#475569'}">{u.is_active ? 'Active' : 'Suspended'}</span>
@@ -140,6 +161,43 @@
 	<RecordModal kind={modal.kind} title={modal.title} body={modal.body} recordName={modal.user.display_name ?? modal.user.email}
 		recordId={modal.user.email} action={modal.action} hidden={modal.hidden} confirmText={modal.user.email}
 		submitLabel={modal.submit} native={modal.native ?? false} on:close={() => (modal = null)} />
+{/if}
+
+{#if storesFor}
+	<div class="backdrop" role="presentation" on:click={() => (storesFor = null)}>
+		<div class="modal" role="dialog" aria-modal="true" aria-label="Manage assistant stores" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+			<header><h3>Stores for {storesFor.display_name ?? storesFor.email}</h3><button type="button" class="x" aria-label="Close" on:click={() => (storesFor = null)}>✕</button></header>
+			<form method="POST" action="?/assistant_stores" use:enhance={() => { savingStores = true; return async ({ update }) => { await update({ reset: false }); savingStores = false; storesFor = null; }; }}>
+				<input type="hidden" name="userId" value={storesFor.id} />
+				<div class="body">
+					<p class="adm-muted">The assistant can open the ticked stores. Cases are assigned separately, by the client, on each case.</p>
+					{#if data.assistantStores.stores.length === 0}
+						<div class="adm-empty">This account has no stores.</div>
+					{:else}
+						<fieldset class="modebox">
+							<legend>Stores</legend>
+							{#each data.assistantStores.stores as s (s.id)}
+								{@const cases = attachedTo(storesFor.id)[s.id]}
+								<label class="radio"><input type="checkbox" name="storeId" value={s.id} bind:group={picked} />
+									<span>{s.name}{#if cases}<span class="adm-muted"> · {cases} assigned case{cases === 1 ? '' : 's'}</span>{/if}</span>
+								</label>
+							{/each}
+						</fieldset>
+					{/if}
+					{#if casesLost}
+						<div class="adm-alert warn" role="alert">{casesLost} assigned case{casesLost === 1 ? '' : 's'} will go back to the store’s point of contact.</div>
+					{/if}
+					<label>Reason (required, 5–500 characters)
+						<input class="adm-input" name="reason" required minlength="5" maxlength="500" bind:value={storesReason} />
+					</label>
+				</div>
+				<footer>
+					<button type="button" class="adm-btn outline" on:click={() => (storesFor = null)}>Cancel</button>
+					<button type="submit" class="adm-btn" disabled={!storesChanged || storesReason.trim().length < 5 || savingStores}>{savingStores ? 'Saving…' : 'Save stores'}</button>
+				</footer>
+			</form>
+		</div>
+	</div>
 {/if}
 
 {#if showCreate}
