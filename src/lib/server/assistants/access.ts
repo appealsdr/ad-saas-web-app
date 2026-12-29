@@ -225,7 +225,8 @@ export async function assignCase(args: {
 	storeId: string;
 	caseId: string;
 	contactId: string;
-	actorUserId: string;
+	/** Null when staff act from the admin console: they are not customer users. */
+	actorUserId: string | null;
 	accountId: string;
 }): Promise<AssignResult> {
 	const candidates = await listAssignableContacts(args.storeId);
@@ -246,7 +247,7 @@ export async function assignCase(args: {
 async function syncCaseAssigneeToSalesforce(
 	caseId: string,
 	sfdcContactId: string | null,
-	userId: string,
+	userId: string | null,
 	accountId: string
 ): Promise<void> {
 	if (!sfdcContactId) return; // no Salesforce Contact yet: the local assignment still stands
@@ -272,7 +273,7 @@ export async function addStoreAssistant(args: {
 	storeId: string;
 	accountId: string;
 	contactId: string;
-	actorUserId: string;
+	actorUserId: string | null;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
 	const [row] = await sql<{ id: string }[]>`
 		SELECT ac.id FROM account_contacts ac JOIN users u ON u.id = ac.user_id

@@ -88,7 +88,7 @@ export async function getDefaultStorePointOfContactId(accountId: string): Promis
 
 export interface CreateTeamUserInput {
 	accountId: string;
-	createdByUserId: string;
+	createdByUserId: string | null;
 	firstName: string;
 	lastName: string;
 	email: string;
@@ -179,7 +179,7 @@ export async function syncTeamUserToSalesforce(args: {
 	email: string;
 	phone: string;
 	title: string;
-	actorUserId: string;
+	actorUserId: string | null;
 }): Promise<void> {
 	const sf = await createSalesforceContactForAccount(
 		{
@@ -191,7 +191,7 @@ export async function syncTeamUserToSalesforce(args: {
 			title: args.title || undefined,
 			localUserId: args.userId
 		},
-		{ userId: args.actorUserId, accountId: args.accountId }
+		{ userId: args.actorUserId ?? undefined, accountId: args.accountId }
 	);
 	if (!sf.ok) return;
 
@@ -224,7 +224,7 @@ export async function syncTeamUserToSalesforce(args: {
 
 export interface InviteAssistantInput {
 	accountId: string;
-	actorUserId: string;
+	actorUserId: string | null;
 	sfdcAccountId: string | null;
 	firstName: string;
 	lastName: string;
@@ -297,7 +297,7 @@ export async function sendAssistantSetupLink(args: {
 	userId: string;
 	email: string;
 	origin: string;
-	actorUserId: string;
+	actorUserId: string | null;
 	accountId: string;
 }): Promise<boolean> {
 	const rawToken = randomBytes(32).toString('hex');
@@ -306,7 +306,7 @@ export async function sendAssistantSetupLink(args: {
 		VALUES (${args.userId}, ${args.email}, ${createHash('sha256').update(rawToken).digest('hex')}, now() + interval '7 days')
 	`;
 	return sendWelcomeSetupLinkEmail(args.email, `${args.origin.replace(/\/$/, '')}/reset-password?token=${rawToken}`, {
-		userId: args.actorUserId,
+		userId: args.actorUserId ?? undefined,
 		accountId: args.accountId
 	}).catch(() => false);
 }
