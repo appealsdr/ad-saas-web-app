@@ -12,6 +12,10 @@
 	export let canInvitePerson = false;
 	export let successMessage: string | undefined = undefined;
 	export let errorMessage: string | undefined = undefined;
+	/** What happens to the note (the admin console cannot post in the case chat). */
+	export let noteHint = 'optional — posted in the case chat and tags them';
+	/** The admin console records a reason for every change. */
+	export let askReason = false;
 	/** Runs after a successful change so the case and lists refresh. */
 	export let onMutated: () => Promise<unknown>;
 
@@ -85,9 +89,16 @@
 			{/if}
 
 			<label class="assign-field">
-				<span>Note for them <em>(optional — posted in the case chat and tags them)</em></span>
+				<span>Note for them <em>({noteHint})</em></span>
 				<textarea class="form-control" name="note" rows="2" maxlength="2000" placeholder="e.g. Please check the invoice dates with the client."></textarea>
 			</label>
+
+			{#if askReason}
+				<label class="assign-field">
+					<span>Reason <em>(required, 5–500 characters — kept in the audit log)</em></span>
+					<input class="form-control" name="reason" required minlength="5" maxlength="500" />
+				</label>
+			{/if}
 
 			{#if errorMessage}<div class="alert alert-error" role="alert">{errorMessage}</div>{/if}
 			<div class="assign-actions">

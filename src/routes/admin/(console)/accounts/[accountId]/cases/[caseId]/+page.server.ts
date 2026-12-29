@@ -1,14 +1,19 @@
-import { error } from '@sveltejs/kit';
-import type { PageServerLoad } from './$types';
+import { error, fail, type RequestEvent } from '@sveltejs/kit';
+import type { Actions, PageServerLoad } from './$types';
+import { auditActor, clientIp } from '$lib/server/admin/guard';
+import { roleHas } from '$lib/server/admin/permissions';
+import { ActionError } from '$lib/server/admin/actions';
+import { adminAssignCase } from '$lib/server/admin/case_assign';
+import { getCaseAssignee, listAssignableContacts } from '$lib/server/assistants/access';
 import { workspace } from '$lib/server/admin/workspace';
 import { sql } from '$lib/server/db';
 import { fetchCase, listCasesForStores } from '$lib/server/salesforce';
 import { salesforceUrl } from '$lib/server/admin/links';
 import { isSalesforceId } from '$lib/server/salesforce/soql';
 
-export const load: PageServerLoad = async (event) => {
-	const { accountId } = await workspace(event, 'accounts.read');
-	const id = event.params.caseId;
+/** The case and its store, only when the case belongs to one of THIS account's stores. */
+async function ownCase(event: RequestEvent, accountId: string) {
+	const id = event.params.caseId ?? '';
 	if (!isSalesforceId(id)) throw error(404, 'Case not found.');
 	const stores = await sql<{ id: string; name: string; sfdc_store_id: string | null }[]>`
 		SELECT id, name, sfdc_store_id FROM stores WHERE account_id = ${accountId} AND sfdc_store_id IS NOT NULL`;
@@ -19,9 +24,19 @@ export const load: PageServerLoad = async (event) => {
 	if (!own) throw error(404, 'Case not found on this account.');
 	const full = await fetchCase(own.Id, { accountId });
 	if (!full.ok) throw error(502, full.error);
-	const c = full.record;
-	const store = stores.find((s) => s.sfdc_store_id === own.sfdcStoreId);
+	return { c: full.record, store: stores.find((s) => s.sfdc_store_id === own.sfdcStoreId) };
+}
+
+export const load: PageServerLoad = async (event) => {
+	const { staff, accountId } = await workspace(event, 'accounts.read');
+	const { c, store } = await ownCase(event, accountId);
+	const [assignee, contacts] = store
+		? await Promise.all([getCaseAssignee(c.Id, store.id), listAssignableContacts(store.id)])
+		: [null, []];
 	return {
+		assignee,
+		contacts: contacts.map((p) => ({ contactId: p.contactId, name: p.name, role: p.role })),
+		canAssign: roleHas(staff.role, 'users.manage'),
 		id: c.Id, number: c.CaseNumber, sfUrl: await salesforceUrl('Case', c.Id),
 		store: store ? { id: store.id, name: store.name } : null,
 		groups: [
@@ -47,4 +62,33 @@ export const load: PageServerLoad = async (event) => {
 			] }
 		]
 	};
+};
+
+export const actions: Actions = {
+	assign_case: async (event) => {
+		const { staff, accountId } = await workspace(event, 'users.manage');
+		const d = await event.request.formData();
+		const get = (k: string) => String(d.get(k) ?? '').trim();
+		const { c, store } = await ownCase(event, accountId);
+		if (!store) return fail(404, { error: 'This case has no store on this account.' });
+		try {
+			const r = await adminAssignCase(
+				{ actor: auditActor(staff), ip: clientIp(event), origin: event.url.origin },
+				{
+					accountId, storeId: store.id, caseId: c.Id, caseNumber: c.CaseNumber, subject: c.Subject ?? null,
+					contactId: get('contactId'),
+					newPerson: {
+						firstName: get('firstName'), lastName: get('lastName'), email: get('email'), phone: get('phone'),
+						password: String(d.get('password') ?? ''), confirm: String(d.get('confirm') ?? '')
+					},
+					note: get('note'),
+					reason: get('reason')
+				}
+			);
+			return { ok: r.message };
+		} catch (e) {
+			if (e instanceof ActionError) return fail(e.status, { error: e.message });
+			throw e;
+		}
+	}
 };
