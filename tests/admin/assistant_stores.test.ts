@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sql } from '$lib/server/db';
-import { hasDb, makeAccount, makeStore, makeUser, uniq } from '../setup/db';
+import { hasDb, makeAccount, makeStaff, makeStore, makeUser, uniq } from '../setup/db';
 import { listAssistantStores, setAssistantStores } from '$lib/server/admin/assistant_stores';
 
 const d = describe.skipIf(!hasDb);
@@ -31,6 +31,16 @@ d('admin: assistant stores', () => {
 		expect(await sql`SELECT 1 FROM case_assignments WHERE contact_id = ${contactId}`).toHaveLength(0);
 		const audit = await sql`SELECT 1 FROM admin_audit_events WHERE target_id = ${user.id} AND action = 'user.assistant_stores'`;
 		expect(audit).toHaveLength(2);
+	});
+
+	it('works for a signed-in staff member who is not a customer user', async () => {
+		const { account, user, a } = await setup();
+		const staff = await makeStaff('platform_admin');
+		const [{ id }] = await sql<{ id: string }[]>`SELECT gen_random_uuid() AS id`;
+		for (const userId of [staff.id, id]) {
+			await setAssistantStores({ actor: { ...ctx.actor, userId } }, account.id, user.id, [a], 'staff attaches');
+			await setAssistantStores(ctx, account.id, user.id, [], 'reset for next actor');
+		}
 	});
 
 	it('rejects a store or user of another account, a non-assistant and a missing reason', async () => {

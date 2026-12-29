@@ -74,10 +74,11 @@ export async function setAssistantStores(
 			casesReturned += cases.length;
 			await tx`DELETE FROM store_assistants WHERE store_id = ${storeId} AND contact_id = ${user.contact_id}`;
 		}
+		// Admin staff are not customer users, and created_by only accepts a users id: the audit row names the actor.
 		for (const storeId of added) {
 			await tx`
 				INSERT INTO store_assistants (store_id, contact_id, created_by)
-				VALUES (${storeId}, ${user.contact_id}, ${ctx.actor.userId})
+				VALUES (${storeId}, ${user.contact_id}, (SELECT id FROM users WHERE id = ${ctx.actor.userId}))
 				ON CONFLICT DO NOTHING
 			`;
 		}
