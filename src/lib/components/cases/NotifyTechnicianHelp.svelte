@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
-	 * The ⓘ beside "Notify technician": what the button does, when it works and what is still missing.
+	 * The ⓘ beside "Notify technician": what the button does, when it works and what would enable it.
 	 * Opens on hover, keyboard focus or tap; closes on Escape, scroll or when focus and pointer leave.
 	 */
 
-	/** Outstanding items; empty when the button can be used, null when that couldn't be checked. */
+	/** What would enable the button; empty when it can be used, null when that couldn't be checked. */
 	export let todo: string[] | null;
 
 	let trigger: HTMLButtonElement;
@@ -58,22 +58,22 @@
 	<span class="panel" class:open style={position}>
 		<span class="bubble" id="notify-help" role="tooltip">
 			<span class="lead">
-				<b>Notify technician</b> tells our team you have finished your part. The case moves to
+				<b>Notify technician</b> tells our team you have sent what you can. The case moves to
 				<b>In Progress - Tech</b> and a technician continues working on it.
 			</span>
-			<span class="heading">The button works after you have:</span>
-			<span class="item">• answered every question from our team in the case messages</span>
-			<span class="item">• uploaded every requested document</span>
+			<span class="heading">The button works after you have done at least one of these:</span>
+			<span class="item">• replied to our team in the case messages</span>
+			<span class="item">• uploaded a requested document</span>
 			<span class="item">• provided the onboarding information, if the case asks for it</span>
 			{#if todo === null}
 				<span class="state todo">We couldn't check what is still needed. Reload the page to try again.</span>
 			{:else if todo.length}
 				<span class="state todo">
-					<b>Still needed on this case:</b>
+					<b>Do at least one of these:</b>
 					{#each todo as item}<span class="item">• {item}</span>{/each}
 				</span>
 			{:else}
-				<span class="state ready">Nothing is outstanding. You can notify the technician now.</span>
+				<span class="state ready">You can notify the technician now.</span>
 			{/if}
 			<span class="more">Full steps: How to Use → Tracking your cases.</span>
 		</span>
