@@ -120,10 +120,9 @@ describe('web app: the client decides', () => {
 	const upload = () => attachUploadToRequiredFile({ requiredFileId: missing.Id, relatedRecordId: CASE, relatedObjectType: 'Case', bucket: 'b', key: 'k', region: 'r', fileName: 'a.pdf', contentType: 'application/pdf', sizeBytes: 1 });
 
 	it('offers the notification once nothing is outstanding, without changing the status', async () => {
-		Object.assign(m, { messages: [team], files: [done, missing] });
-		await message();
+		Object.assign(m, { messages: [team], files: [missing] });
 		expect(await isCaseReadyForTechnician(CASE)).toBe(false);
-		await upload();
+		await message();
 		expect(await isCaseReadyForTechnician(CASE)).toBe(true);
 		expect(moved()).toEqual([]);
 	});
@@ -143,12 +142,26 @@ describe('web app: the client decides', () => {
 		expect(await isCaseReadyForTechnician(CASE)).toBe(false);
 	});
 
-	it('Notify technician refuses while something is outstanding, and says what', async () => {
-		Object.assign(m, { messages: [team], files: [done, missing], onboardingConfig: CONFIG });
+	it('Notify technician refuses while nothing has been done, and lists the options', async () => {
+		Object.assign(m, { messages: [team], files: [missing], onboardingConfig: CONFIG });
 		const todo = ["Reply to our team's latest message", 'Upload 1 requested document', 'Provide the onboarding information'];
 		expect(await getClientTodo(CASE)).toEqual(todo);
-		expect(await notifyTechnician(CASE)).toEqual({ ok: false, status: 409, error: `Please finish these first: ${todo.join('; ')}.` });
+		expect(await notifyTechnician(CASE)).toEqual({ ok: false, status: 409, error: `Please do at least one of these first: ${todo.join('; ')}.` });
 		expect(moved()).toEqual([]);
+	});
+
+	it.each([
+		['a reply while a file is missing', { messages: [client, team], files: [missing], onboardingConfig: CONFIG }],
+		['one of two files', { messages: [team], files: [done, missing], onboardingConfig: CONFIG }],
+		['the onboarding information', { messages: [team], files: [missing], onboardingConfig: CONFIG, onboardingProvided: true }]
+	])('any one item is enough: %s', async (_what, state) => {
+		Object.assign(m, state);
+		expect(await getClientTodo(CASE)).toEqual([]);
+		expect(await isCaseReadyForTechnician(CASE)).toBe(true);
+		expect(await advanceCaseWhenClientDone(CASE)).toBe(false); // automatic channels still need everything
+		expect(moved()).toEqual([]);
+		expect(await notifyTechnician(CASE)).toEqual({ ok: true });
+		expect(moved()).toHaveLength(1);
 	});
 
 	it('Notify technician moves a waiting case once nothing is outstanding', async () => {

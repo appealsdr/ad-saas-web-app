@@ -205,22 +205,22 @@
 			<li><strong>Answer every question</strong> by replying in the case messages. Your reply should cover everything the technician asked.</li>
 			<li><strong>Upload every requested document</strong> in <strong>Required Files</strong> (see <a href="#documents">Uploading documents</a>).</li>
 			<li><strong>Provide the onboarding information</strong>, if the case asks for it, and save it.</li>
-			<li><strong>Notify the technician.</strong> When nothing is left, a <em>Thank you for your reply</em> window appears. Click <strong>Notify technician</strong>, and the case changes to <strong>In Progress - Tech</strong>.</li>
+			<li><strong>Notify the technician.</strong> After you reply, upload a document or save the information, a <em>Thank you for your reply</em> window appears. Click <strong>Notify technician</strong>, and the case changes to <strong>In Progress - Tech</strong>.</li>
 		</ol>
 		<p>
 			If you click <strong>Cancel</strong>, nothing changes: the case stays <strong>Waiting on Client</strong>.
 			You can send the notification later with the <strong>Notify technician</strong> button next to the case status.
 		</p>
 		<div class="note">
-			<strong>Is the button greyed out?</strong> Something is still missing. The button becomes active only after
-			you have replied to our latest message, uploaded all requested documents and provided any onboarding
-			information. Point to, click or tab to the <strong>ⓘ</strong> icon next to the button to see what is left.
-			If our team sends a new message, reply to it before you notify them.
+			<strong>Is the button greyed out?</strong> It becomes active once you have done at least one of these: replied
+			to our latest message, uploaded a requested document or provided the onboarding information. If you
+			can't provide a document, reply to explain why, then notify us. Point to, click or tab to the
+			<strong>ⓘ</strong> icon next to the button to see your options.
 		</div>
 		<p>
 			If you answer through a one-time upload link or a connected app or assistant, you won't see that window.
 			In that case the status changes to <strong>In Progress - Tech</strong> automatically once your message or
-			file leaves nothing outstanding.
+			file leaves nothing outstanding: every message answered, every document uploaded and any information provided.
 		</p>
 	</section>
 
@@ -259,10 +259,10 @@
 			<dd>Check the <strong>Pending Files</strong> card and the <strong>Documents Pending</strong> banner on your dashboard — they list every outstanding item with a direct link.</dd>
 
 			<dt>My case says "Waiting on Client". What do I do?</dt>
-			<dd>Reply to our latest message, upload the requested documents, then click <strong>Notify technician</strong>. See <a href="#case-communication">When we need something from you</a>.</dd>
+			<dd>Reply to our latest message and upload the requested documents you have, then click <strong>Notify technician</strong>. See <a href="#case-communication">When we need something from you</a>.</dd>
 
 			<dt>Why can't I click "Notify technician"?</dt>
-			<dd>Something is still outstanding. The <strong>ⓘ</strong> icon next to the button lists it.</dd>
+			<dd>You haven't replied, uploaded a document or provided the information yet. Do any one of these; the <strong>ⓘ</strong> icon next to the button lists your options.</dd>
 
 			<dt>Can I add my teammates?</dt>
 			<dd>Yes — an owner or admin can add them under <strong>Accounts → Account Team → + Add Team Member</strong>. See <a href="#team">How to add a team member</a>.</dd>
