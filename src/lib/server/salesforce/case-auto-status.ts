@@ -1,19 +1,18 @@
 /**
  * "Waiting on Client" → "In Progress - Tech".
  *
- * In the web app the client decides: once they have done everything asked of them they are offered
- * "Notify technician" (also shown beside the status while the case waits, enabled once nothing is outstanding),
- * and only that changes the status.
- * Channels that cannot show that choice — upload link, API, MCP — change it automatically after the client's
- * message or file.
+ * In the web app the client decides: once they have done AT LEAST ONE of the things below they are offered
+ * "Notify technician" (also shown beside the status while the case waits), and only that changes the status.
+ *   - replied: the latest case message is the client's;
+ *   - uploaded at least one required file of the case;
+ *   - provided the onboarding information, when the case asks for it.
+ * A case with nothing asked (no message, required file or onboarding) does not block the button either.
  *
- * "Everything asked" means all of (2–4 are also what enables the button):
- *   1. the case is "Waiting on Client";
- *   2. no message from our team is unanswered (the latest case message, if any, is the client's);
- *   3. every required file of the case is uploaded;
- *   4. onboarding information is provided, when the case asks for it;
- * and there was something to respond to (a message, a required file or onboarding). If any of that cannot be
- * read, the answer is "not done".
+ * Channels that cannot show that choice — upload link, API, MCP — change the status automatically after the
+ * client's message or file, so there ALL of them are needed: no message from our team unanswered, every
+ * required file uploaded and onboarding provided, and there was something to respond to.
+ *
+ * Both need the case to be "Waiting on Client". If any of that cannot be read, the answer is "not done".
  */
 import { sfdcQuery, sobjectUpdate, SalesforceApiError } from './client';
 import { logError } from '../error_log';
@@ -57,7 +56,7 @@ async function logFailure(operation: string, caseId: string, context: Context, e
 	}).catch(() => {});
 }
 
-/** What the client still owes on a waiting case, in their words. */
+/** What the client still owes on a waiting case, in their words, and whether they have done any of it. */
 async function readProgress(caseId: string) {
 	const id = soqlString(caseId);
 	const row = await readCase(id);
@@ -82,8 +81,14 @@ async function readProgress(caseId: string) {
 
 	/** Whether there was ever something to respond to. */
 	const asked = !!latest || files.records.length > 0 || asksOnboarding;
-	return { status, waiting: true as const, todo, asked };
+	const replied = latest?.Sender_Type__c?.toLowerCase() === 'external';
+	const uploaded = files.records.length > missing;
+	const informed = asksOnboarding && !!row.Onboarding_Info_Provided__c;
+	return { status, waiting: true as const, todo, asked, anyDone: replied || uploaded || informed };
 }
+
+/** What stops "Notify technician": nothing once any one item is done (or nothing was asked). */
+const blockers = (p: { todo: string[]; anyDone: boolean }) => (p.anyDone ? [] : p.todo);
 
 async function everythingAskedIsDone(caseId: string): Promise<boolean> {
 	const progress = await readProgress(caseId);
@@ -98,7 +103,7 @@ export async function getClientTodo(caseId: string, context: Context = {}): Prom
 	if (!isSalesforceId(caseId)) return null;
 	try {
 		const progress = await readProgress(caseId);
-		return progress.waiting ? progress.todo : [];
+		return progress.waiting ? blockers(progress) : [];
 	} catch (e) {
 		await logFailure('todo', caseId, context, e);
 		return null;
@@ -109,7 +114,8 @@ export async function getClientTodo(caseId: string, context: Context = {}): Prom
 export async function isCaseReadyForTechnician(caseId: string, context: Context = {}): Promise<boolean> {
 	if (!isSalesforceId(caseId)) return false;
 	try {
-		return await everythingAskedIsDone(caseId);
+		const progress = await readProgress(caseId);
+		return progress.waiting && progress.anyDone;
 	} catch (e) {
 		await logFailure('check', caseId, context, e);
 		return false;
@@ -132,7 +138,7 @@ export async function advanceCaseWhenClientDone(caseId: string, context: Context
 export type NotifyResult = { ok: true } | { ok: false; status: number; error: string };
 
 /**
- * The client's "Notify technician". Allowed only on a case waiting on them with nothing left outstanding.
+ * The client's "Notify technician". Allowed on a case waiting on them once they have done any one thing asked.
  * The caller must already have checked that the case is the client's own.
  */
 export async function notifyTechnician(caseId: string, context: Context = {}): Promise<NotifyResult> {
@@ -142,8 +148,9 @@ export async function notifyTechnician(caseId: string, context: Context = {}): P
 		// A second click, or a colleague got there first.
 		if (progress.status === IN_PROGRESS_TECH) return { ok: true };
 		if (!progress.waiting) return { ok: false, status: 409, error: 'This case is no longer waiting on you.' };
-		if (progress.todo.length) {
-			return { ok: false, status: 409, error: `Please finish these first: ${progress.todo.join('; ')}.` };
+		const open = blockers(progress);
+		if (open.length) {
+			return { ok: false, status: 409, error: `Please do at least one of these first: ${open.join('; ')}.` };
 		}
 		await sobjectUpdate('Case', caseId, { Status: IN_PROGRESS_TECH });
 		return { ok: true };
