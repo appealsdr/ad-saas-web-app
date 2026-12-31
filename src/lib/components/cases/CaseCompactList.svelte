@@ -1,18 +1,25 @@
 <script lang="ts">
 	/**
-	 * Split view's list: Case #, Subject, Store, Service and Status, plus what's still
+	 * Split view's list: Case #, Subject, Store, Service, Priority and Status, plus what's still
 	 * outstanding on the case (as in the table). Each selectable case is a link (Enter
 	 * selects; Up/Down move between cases). Cases without a local store are shown but
 	 * can't be selected.
 	 */
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
+	import PriorityPicker from './PriorityPicker.svelte';
 	import { caseTitle, type IssueRow } from '$lib/cases/case-list';
 	import { isClosedCase } from '$lib/cases/case-status';
 
 	export let cases: IssueRow[] = [];
 	export let selectedId: string | null = null;
 	export let hrefFor: (caseId: string) => string;
+	/** Priority values the client can pick; empty = read only. */
+	export let priorityOptions: readonly string[] = [];
+	export let onPriorityChanged: () => Promise<unknown> = async () => {};
+
+	/** A picker cannot sit inside the row's link, so an editable row shows it on a line below. */
+	$: canPick = (c: IssueRow) => priorityOptions.length > 0 && !!c.localStoreId && !isClosedCase(c);
 
 	let listEl: HTMLUListElement;
 
@@ -29,7 +36,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <ul class="list" bind:this={listEl} on:keydown={onKeydown} aria-label="Cases" data-sveltekit-preload-data="off">
 	{#each cases as c (c.Id)}
-		<li>
+		<li class:selected={c.Id === selectedId}>
 			{#if c.localStoreId}
 				<a
 					class="row"
@@ -44,8 +51,15 @@
 					<span class="subject" title={caseTitle(c) ?? undefined}>{caseTitle(c) ?? '—'}</span>
 					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store">{c.storeName ?? '—'}</span>
+					{#if c.Priority && !canPick(c)}<span class="priority" class:high={c.Priority.toLowerCase() === 'high'}>{c.Priority} priority</span>{/if}
 					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
 				</a>
+				{#if canPick(c)}
+					<div class="pick">
+						<span>Priority</span>
+						<PriorityPicker item={c} options={priorityOptions} onChanged={onPriorityChanged} />
+					</div>
+				{/if}
 			{:else}
 				<div class="row disabled">
 					<span class="num">{c.CaseNumber}</span>
@@ -53,6 +67,7 @@
 					<span class="subject" title={caseTitle(c) ?? undefined}>{caseTitle(c) ?? '—'}</span>
 					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store orphan">Unlinked store</span>
+					{#if c.Priority}<span class="priority" class:high={c.Priority.toLowerCase() === 'high'}>{c.Priority} priority</span>{/if}
 					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
 				</div>
 			{/if}
@@ -63,6 +78,8 @@
 <style>
 	.list { list-style: none; margin: 0; padding: 0; }
 	li { border-bottom: 1px solid var(--grey-line); }
+	li.selected { background: var(--orange-lt); }
+	.pick { display: flex; align-items: center; gap: 8px; padding: 0 16px 10px 19px; font-size: 12px; color: var(--grey-text); }
 	.row {
 		/* Wraps rather than squeezes: the list pane is only a quarter of the screen. */
 		display: flex; flex-wrap: wrap; gap: 2px 10px;
@@ -84,6 +101,9 @@
 		-webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 	}
 	.store { flex: 1 1 110px; align-self: center; font-size: 12px; color: var(--grey-text); }
+	.priority { align-self: center; margin-left: auto; font-size: 12px; color: var(--grey-text); white-space: nowrap; }
+	.priority.high { color: #b91c1c; font-weight: 700; }
 	.status { align-self: center; margin-left: auto; }
+	.priority + .status { margin-left: 0; }
 	.orphan { font-style: italic; }
 </style>

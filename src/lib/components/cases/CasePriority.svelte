@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The client's choice of how urgent a case is (Case.Priority). Saves as soon as it is changed. */
+	/** The client's choice of how urgent a case is (Case.Priority): one button per picklist value. */
 	import { enhance } from '$app/forms';
 
 	export let priority: string | null;
@@ -25,33 +25,45 @@
 		};
 	}}
 >
-	<label>
-		<span>Priority</span>
+	<div class="line">
+		<span class="label" id="priority-label">Priority</span>
 		{#if closed || options.length === 0}
 			<strong>{priority ?? '—'}</strong>
 		{:else}
-			<select
-				class="form-control"
-				name="priority"
-				data-mutates
-				disabled={saving}
-				value={priority ?? ''}
-				on:change={(e) => e.currentTarget.form?.requestSubmit()}
-			>
-				{#if !priority}<option value="" disabled>Choose…</option>{/if}
-				{#each options as o (o)}<option value={o}>{o}</option>{/each}
-			</select>
+			<div class="seg" role="group" aria-labelledby="priority-label">
+				{#each options as o (o)}
+					<button
+						type="submit"
+						name="priority"
+						value={o}
+						class:high={o.toLowerCase() === 'high'}
+						aria-pressed={o === priority}
+						data-mutates
+						disabled={saving}
+					>{o}</button>
+				{/each}
+			</div>
 		{/if}
-	</label>
+	</div>
 	{#if successMessage}<div class="msg ok" role="status">{successMessage}</div>{/if}
 	{#if errorMessage}<div class="msg bad" role="alert">{errorMessage}</div>{/if}
 </form>
 
 <style>
 	.priority { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 13px; }
-	label { display: flex; align-items: center; gap: 10px; color: var(--grey-text); }
-	select { width: auto; }
+	.line { display: flex; align-items: center; gap: 10px; }
+	.label { color: var(--grey-text); }
 	strong { color: var(--navy); }
+	.seg { display: inline-flex; border: 1px solid var(--grey-line); border-radius: 8px; overflow: hidden; }
+	.seg button {
+		border: 0; background: white; color: var(--navy); padding: 6px 12px; font: inherit; cursor: pointer;
+	}
+	.seg button + button { border-left: 1px solid var(--grey-line); }
+	.seg button:hover:not(:disabled) { background: var(--grey-bg); }
+	.seg button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+	.seg button[aria-pressed='true'] { background: var(--navy); color: white; font-weight: 700; }
+	.seg button.high[aria-pressed='true'] { background: #b91c1c; }
+	.seg button:disabled { cursor: default; opacity: 0.7; }
 	.msg { font-size: 12px; }
 	.ok { color: #15803d; }
 	.bad { color: #b91c1c; }

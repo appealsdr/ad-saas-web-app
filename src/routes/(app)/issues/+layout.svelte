@@ -57,7 +57,7 @@
 	} from '$lib/cases/case-views';
 	import { createCaseTextSearch } from '$lib/cases/text-search';
 	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
-	import { refreshCaseData } from '$lib/cases/refresh-client';
+	import { refreshAfterCaseMutation, refreshCaseData } from '$lib/cases/refresh-client';
 	import { exportFormat, exportListQuery, hasDateRanges, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
 	import { browserTimeZone, downloadCaseExport } from '$lib/cases/case-export-client';
 	import type { LayoutData } from './$types';
@@ -467,6 +467,8 @@
 				{checked}
 				{onCheck}
 				{onCheckAll}
+				priorityOptions={data.priorityOptions}
+				onPriorityChanged={refreshAfterCaseMutation}
 			/>
 		{/if}
 	</div>
@@ -484,7 +486,13 @@
 				/>
 			</div>
 			{#if visible.length > 0}
-				<CaseCompactList cases={visible} selectedId={activeCaseId} hrefFor={splitHref} />
+				<CaseCompactList
+					cases={visible}
+					selectedId={activeCaseId}
+					hrefFor={splitHref}
+					priorityOptions={data.priorityOptions}
+					onPriorityChanged={refreshAfterCaseMutation}
+				/>
 			{/if}
 		</svelte:fragment>
 		<slot />
