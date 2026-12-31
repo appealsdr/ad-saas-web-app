@@ -10,6 +10,8 @@ import type { CaseViewDraft } from './case-views';
 import { STATUS_GROUPS, caseStatusGroup, isStatusGroup, type CaseStatusFields, type StatusGroup } from './case-status';
 
 export interface IssueRow extends CaseSummaryWithStore {
+	/** The store's ';'-joined marketplace codes, for Amazon links. */
+	storeMarketplaces?: string | null;
 	localStoreId: string | null;
 	storeName: string | null;
 	/** Who the case is assigned to (explicit assignment, else the store's point of contact). */

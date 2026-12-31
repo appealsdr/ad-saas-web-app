@@ -16,6 +16,7 @@ interface StoreRow {
 	id: string;
 	name: string;
 	sfdc_store_id: string | null;
+	marketplaces?: string | null;
 }
 
 export type AccountCases =
@@ -28,7 +29,7 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 	// An assistant sees only the stores they are attached to (and, below, only their own cases).
 	const stores = assistant
 		? await sql<StoreRow[]>`
-			SELECT s.id, s.name, s.sfdc_store_id
+			SELECT s.id, s.name, s.sfdc_store_id, s.marketplaces
 			FROM stores s
 			JOIN store_assistants sa ON sa.store_id = s.id
 			JOIN account_contacts ac ON ac.id = sa.contact_id AND ac.user_id = ${userId}
@@ -36,16 +37,16 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 			ORDER BY s.id
 		`
 		: await sql<StoreRow[]>`
-			SELECT id, name, sfdc_store_id
+			SELECT id, name, sfdc_store_id, marketplaces
 			FROM stores WHERE account_id = ${accountId}
 			ORDER BY id
 		`;
 	const linkedStores = stores.filter((s) => s.sfdc_store_id);
 
 	// Map sfdc_store_id → { localId, name } for joining cases back.
-	const storeBySfdcId = new Map<string, { localId: string; name: string }>();
+	const storeBySfdcId = new Map<string, { localId: string; name: string; marketplaces: string | null }>();
 	for (const s of linkedStores) {
-		storeBySfdcId.set(s.sfdc_store_id as string, { localId: s.id, name: s.name });
+		storeBySfdcId.set(s.sfdc_store_id as string, { localId: s.id, name: s.name, marketplaces: s.marketplaces ?? null });
 	}
 
 	const [acct] = await sql<{ sfdc_account_id: string | null }[]>`
@@ -78,6 +79,7 @@ export async function listAccountCases(accountId: string, userId: string): Promi
 			...c,
 			localStoreId: local?.localId ?? null,
 			storeName: local?.name ?? null,
+			storeMarketplaces: local?.marketplaces ?? null,
 			assigneeContactId: a?.contactId ?? null,
 			assigneeUserId: a?.userId ?? null,
 			assigneeName: a?.name ?? null
