@@ -18,4 +18,6 @@ export type CaseActionForm = {
 	notifyError?: string;
 	assignSuccess?: string;
 	assignError?: string;
+	prioritySuccess?: string;
+	priorityError?: string;
 } | null;

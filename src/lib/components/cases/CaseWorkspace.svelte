@@ -20,6 +20,8 @@
 	import { refreshAfterCaseMutation } from '$lib/cases/refresh-client';
 	import { refreshNotifications } from '$lib/stores/notifications';
 	import type { CaseWorkspaceData } from '$lib/server/cases/case-workspace';
+	import { caseTitle } from '$lib/cases/case-list';
+	import CasePriority from '$components/cases/CasePriority.svelte';
 	import type { CaseActionForm } from '$lib/types/case-workspace';
 
 	export let data: CaseWorkspaceData;
@@ -124,7 +126,7 @@
 	<section class="hero">
 		<div class="hero-main">
 			<div class="hero-title-row">
-				<h1 class="hero-title">{data.case.Subject ?? data.case.recordTypeName ?? data.case.CaseNumber}</h1>
+				<h1 class="hero-title">{caseTitle(data.case) ?? data.case.recordTypeName ?? data.case.CaseNumber}</h1>
 				<CaseStatusBadge status={data.case.Status} isClosed={data.case.isClosed} />
 				{#if waitingOnClient}
 					<span class="notify">
@@ -176,6 +178,14 @@
 				<dt>ASIN</dt>
 				<dd>{data.case.asin || '—'}</dd>
 			</dl>
+			<CasePriority
+				priority={data.case.Priority}
+				options={data.priorityOptions}
+				closed={data.case.isClosed === true}
+				successMessage={form?.prioritySuccess}
+				errorMessage={form?.priorityError}
+				{onMutated}
+			/>
 			<CaseAssignment
 				assignee={data.assignee}
 				contacts={data.assignableContacts}

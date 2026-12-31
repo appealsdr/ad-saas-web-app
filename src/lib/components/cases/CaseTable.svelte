@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
-	import { canonicalCaseHref, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
+	import { canonicalCaseHref, caseTitle, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { ALL_COLUMNS, CASE_COLUMNS, type CaseColumnId } from '$lib/cases/case-views';
 
@@ -91,7 +91,7 @@
 							</td>
 						{:else if col.id === 'subject'}
 							<td class="subject">
-								{c.Subject ?? '—'}
+								{caseTitle(c) ?? '—'}
 								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
 						{:else if col.id === 'orderId'}
@@ -102,6 +102,8 @@
 							<td>{c.recordTypeName ?? '—'}</td>
 						{:else if col.id === 'status'}
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
+						{:else if col.id === 'priority'}
+							<td class:high={c.Priority?.toLowerCase() === 'high'}>{c.Priority ?? '—'}</td>
 						{:else if col.id === 'opened'}
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 						{:else if col.id === 'modified'}
@@ -157,6 +159,7 @@
 		font-weight: 600;
 	}
 	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+	.high { color: #b91c1c; font-weight: 700; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {

@@ -78,7 +78,7 @@ interface DescribeField {
 let describeCache: { at: number; fields: Map<string, DescribeField> } | null = null;
 const DESCRIBE_TTL_MS = 10 * 60 * 1000;
 
-async function describeCaseFields(): Promise<Map<string, DescribeField>> {
+export async function describeCaseFields(): Promise<Map<string, DescribeField>> {
 	if (describeCache && Date.now() - describeCache.at < DESCRIBE_TTL_MS) return describeCache.fields;
 	const cfg = getSalesforceConfig();
 	const d = await sfdcFetch<{ fields: DescribeField[] }>(

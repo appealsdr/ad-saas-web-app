@@ -96,7 +96,7 @@
 		<input
 			type="search"
 			class="form-control"
-			placeholder="Search by case #, subject, or store…"
+			placeholder="Search cases and messages…"
 			aria-label="Search cases"
 			value={query}
 			on:input={(e) => onSearch(e.currentTarget.value)}
