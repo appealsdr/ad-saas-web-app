@@ -167,6 +167,8 @@ describe('changing priority from the lists', () => {
 			html(CaseCompactList, { cases: [open, closed], hrefFor: () => '/x', priorityOptions: options })
 		]) {
 			expect(out).toContain('aria-label="Priority of case 00012"');
+			expect(out).toContain('aria-label="High priority: case 00012"');
+			expect(out).not.toContain('aria-label="High priority: case 00014"');
 			expect(out).not.toContain('aria-label="Priority of case 00014"');
 			expect(out).not.toMatch(/<a [^>]*>(?:(?!<\/a>)[\s\S])*<select/);
 		}

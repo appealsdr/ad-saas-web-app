@@ -90,6 +90,18 @@ export function filterByAssignee<T extends Pick<IssueRow, 'assigneeContactId'>>(
 	return issues.filter((c) => c.assigneeContactId === filter);
 }
 
+/** The `priority` URL param: picklist values joined by `|`. */
+export function parsePriorities(value: string | null | undefined): string[] {
+	return [...new Set((value ?? '').split('|').map((v) => v.trim()).filter(Boolean))];
+}
+
+/** Cases with any of the chosen priorities; no choice = all. */
+export function filterByPriority<T extends { Priority?: string | null }>(issues: T[], selected: readonly string[]): T[] {
+	if (!selected.length) return issues;
+	const wanted = new Set(selected.map((p) => p.toLowerCase()));
+	return issues.filter((c) => !!c.Priority && wanted.has(c.Priority.toLowerCase()));
+}
+
 /** People cases are assigned to, for the filter dropdown. */
 export function assigneeOptions(issues: Pick<IssueRow, 'assigneeContactId' | 'assigneeName'>[]): { id: string; name: string }[] {
 	const seen = new Map<string, string>();
@@ -124,11 +136,13 @@ export interface CaseListState {
 	query: string;
 	/** Assignee filter (`me`, `others`, a contact id); omitted when everyone. */
 	assignee?: string;
+	/** Priority filter; omitted when any. */
+	priorities?: readonly string[];
 	/** Selected case: a path segment in split view, `?case=` (remembered only) in table view. */
 	caseId?: string | null;
 }
 
-export function caseListHref({ view, viewId, draft, query, caseId, assignee }: CaseListState): string {
+export function caseListHref({ view, viewId, draft, query, caseId, assignee, priorities }: CaseListState): string {
 	const params = new URLSearchParams({ view });
 	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
 	if (draft?.statuses) params.set('status', draft.statuses.join(','));
@@ -136,6 +150,7 @@ export function caseListHref({ view, viewId, draft, query, caseId, assignee }: C
 	if (draft?.sfStatuses) params.set('sfstatus', draft.sfStatuses.join('|'));
 	if (query !== '') params.set('q', query);
 	if (assignee && assignee !== 'all') params.set('as', assignee);
+	if (priorities?.length) params.set('priority', priorities.join('|'));
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
 		return `/issues?${params}`;
