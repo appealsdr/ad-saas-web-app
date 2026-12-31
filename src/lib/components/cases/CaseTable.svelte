@@ -108,7 +108,7 @@
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 						{:else if col.id === 'priority'}
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
-							<td on:click|stopPropagation>
+							<td class="priority-cell" on:click|stopPropagation>
 								<PriorityPicker item={c} options={priorityOptions} onChanged={onPriorityChanged} />
 							</td>
 						{:else if col.id === 'opened'}
@@ -166,6 +166,7 @@
 		font-weight: 600;
 	}
 	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+	.priority-cell { white-space: nowrap; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {

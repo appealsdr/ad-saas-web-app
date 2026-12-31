@@ -17,7 +17,7 @@ vi.mock('$lib/server/salesforce/client', async (original) => ({
 	sfdcFetch: m.describe
 }));
 
-import { caseTitle, filterIssues } from '../../src/lib/cases/case-list';
+import { caseListHref, caseTitle, filterByPriority, filterIssues, parsePriorities } from '../../src/lib/cases/case-list';
 import { SalesforceApiError } from '../../src/lib/server/salesforce/client';
 import { fetchCase } from '../../src/lib/server/salesforce/cases';
 import { casePriorityOptions, setCasePriority } from '../../src/lib/server/salesforce/case-priority';
@@ -94,5 +94,16 @@ describe('client priority', () => {
 
 	it('lets an assistant set it on the case page', () => {
 		expect(assistantRouteGuard('/stores/s1/issues/c1', 'POST', '?/set_priority').allow).toBe(true);
+	});
+});
+
+describe('priority filter', () => {
+	const rows = [{ Priority: 'High' }, { Priority: 'Low' }, { Priority: null }];
+
+	it('keeps the chosen priorities and carries them in the URL', () => {
+		expect(filterByPriority(rows, [])).toHaveLength(3);
+		expect(filterByPriority(rows, ['high', 'Low'])).toEqual(rows.slice(0, 2));
+		const href = caseListHref({ view: 'table', query: '', priorities: ['High', 'Low'] });
+		expect(parsePriorities(new URL(href, 'http://x').searchParams.get('priority'))).toEqual(['High', 'Low']);
 	});
 });

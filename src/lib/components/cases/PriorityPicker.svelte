@@ -18,6 +18,11 @@
 	$: value = pending ?? item.Priority ?? '';
 	$: editable = options.length > 0 && !!item.localStoreId && !isClosedCase(item);
 
+	// One-click flag: High on, or back to Medium (else the first other value).
+	$: high = options.find((o) => o.toLowerCase() === 'high');
+	$: normal = options.find((o) => o.toLowerCase() === 'medium') ?? options.find((o) => o !== high);
+	$: flagged = !!high && value === high;
+
 	async function save(next: string) {
 		pending = next;
 		failed = '';
@@ -40,6 +45,18 @@
 </script>
 
 {#if editable}
+	{#if high && normal}
+		<button
+			type="button"
+			class="flag"
+			aria-pressed={flagged}
+			aria-label={`High priority: case ${item.CaseNumber}`}
+			title={flagged ? 'Remove high priority' : 'Mark as high priority'}
+			data-mutates
+			disabled={pending !== null}
+			on:click|stopPropagation={() => save((flagged ? normal : high) ?? '')}
+		>⚑</button>
+	{/if}
 	<select
 		class="picker"
 		class:high={value.toLowerCase() === 'high'}
@@ -59,6 +76,13 @@
 {/if}
 
 <style>
+	.flag {
+		font-size: 14px; line-height: 1; padding: 4px 7px; margin-right: 4px; border-radius: 6px; cursor: pointer;
+		border: 1px solid var(--grey-line); background: white; color: #9aa5bd;
+	}
+	.flag:hover:not(:disabled) { color: #b91c1c; border-color: #b91c1c; }
+	.flag[aria-pressed='true'] { background: #b91c1c; border-color: #b91c1c; color: white; }
+	.flag:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
 	.picker {
 		font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px;
 		border: 1px solid var(--grey-line); background: white; color: var(--navy); cursor: pointer;

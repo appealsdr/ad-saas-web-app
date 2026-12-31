@@ -9,7 +9,7 @@
  * query. Statuses read as the list shows them (case-status: group label, never the raw
  * Salesforce value). The dialog's Opened / Closed date ranges then narrow those rows.
  */
-import { caseTitle } from './case-list';
+import { caseTitle, filterByPriority, parsePriorities } from './case-list';
 import type { IssueRow } from './case-list';
 import { caseStatusBadge } from './case-status';
 import {
@@ -264,6 +264,8 @@ export function describeDateRange(r: DateRange): string {
 
 /** What the user exports: the list as the page shows it, optionally narrowed to ticked rows and dates. */
 export interface ExportSelection<T> {
+	/** Priority filter; empty = any. */
+	priorities: string[];
 	view: CaseView;
 	filters: CaseViewFilters;
 	query: string;
@@ -308,7 +310,8 @@ export function selectExportRows<T extends Selectable>(
 	const view = findView(views, viewId);
 	const filters = effectiveFilters(view, normalizeDraft(view, parseDraft(list)));
 	const query = list.get('q') ?? '';
-	const inViewRows = applyFilters(issues, filters, query, matched);
+	const priorities = parsePriorities(list.get('priority'));
+	const inViewRows = filterByPriority(applyFilters(issues, filters, query, matched), priorities);
 
 	let rows = inViewRows;
 	if (ids) {
@@ -326,7 +329,7 @@ export function selectExportRows<T extends Selectable>(
 			return { ok: false, status: 422, error };
 		}
 	}
-	return { ok: true, value: { view, filters, query, inView: inViewRows.length, selectedOnly: !!ids, dates: dated, rows } };
+	return { ok: true, value: { view, filters, query, priorities, inView: inViewRows.length, selectedOnly: !!ids, dates: dated, rows } };
 }
 
 // ─── Cell values ────────────────────────────────────────────────────────
@@ -421,6 +424,7 @@ export function describeExport(
 	sel: Pick<ExportSelection<unknown>, 'view' | 'filters' | 'query' | 'inView' | 'selectedOnly'> & {
 		count: number;
 		dates?: ExportDateRanges | null;
+		priorities?: readonly string[];
 	}
 ): {
 	label: string;
@@ -447,6 +451,7 @@ export function describeExport(
 		{ label: 'Status', value: statuses },
 		{ label: 'Detailed status', value: exact },
 		{ label: 'Service', value: services },
+		...(sel.priorities?.length ? [{ label: 'Priority', value: sel.priorities.join(', ') }] : []),
 		{ label: 'Search', value: sel.query.trim() ? `“${sel.query.trim()}”` : 'None' },
 		...dateLines,
 		{ label: 'Records', value: records }
