@@ -36,9 +36,9 @@ describe('CaseTable', () => {
 
 describe('CaseCompactList', () => {
 	const out = html(CaseCompactList, { cases: rows, selectedId: '500A', hrefFor: (id: string) => `/issues/${id}?view=split` });
-	it('shows case number, subject, store, service and status only', () => {
-		for (const v of ['00012', 'Listing removed', 'Acme', 'Appeal', 'In Progress']) expect(out).toContain(v);
-		for (const v of ['High', '2026']) expect(out).not.toContain(v);
+	it('shows case number, subject, store, service, priority and status only', () => {
+		for (const v of ['00012', 'Listing removed', 'Acme', 'Appeal', 'High priority', 'In Progress']) expect(out).toContain(v);
+		for (const v of ['2026']) expect(out).not.toContain(v);
 	});
 	it('lists outstanding items under the subject, but not for closed cases', () => {
 		const steps = { pendingDocs: ['Invoice'], onboardingProvided: false };
@@ -153,5 +153,22 @@ describe('CaseViewBuilder', () => {
 		const out = builder({ statuses: ['waiting_amazon'], sfStatuses: ['Waiting on Amazon'] });
 		expect(out).not.toContain('Canceled - Client');
 		expect(out).toMatch(/class="pill [^"]*\bon"><input type="checkbox" checked=""[^>]*\/>(<!--[^>]*-->)*Waiting on Amazon<\/label><!--\]--><\/div>/);
+	});
+});
+
+describe('changing priority from the lists', () => {
+	const options = ['High', 'Medium', 'Low'];
+	const open = row({ Status: 'New' });
+	const closed = row({ Id: '500C', CaseNumber: '00014', Status: 'Closed', isClosed: true });
+
+	it('offers a picker on open linked cases only, outside the row link in split view', () => {
+		for (const out of [
+			html(CaseTable, { cases: [open, closed], priorityOptions: options }),
+			html(CaseCompactList, { cases: [open, closed], hrefFor: () => '/x', priorityOptions: options })
+		]) {
+			expect(out).toContain('aria-label="Priority of case 00012"');
+			expect(out).not.toContain('aria-label="Priority of case 00014"');
+			expect(out).not.toMatch(/<a [^>]*>(?:(?!<\/a>)[\s\S])*<select/);
+		}
 	});
 });

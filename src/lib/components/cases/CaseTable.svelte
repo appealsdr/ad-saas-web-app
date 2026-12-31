@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
+	import PriorityPicker from './PriorityPicker.svelte';
 	import { canonicalCaseHref, caseTitle, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { ALL_COLUMNS, CASE_COLUMNS, type CaseColumnId } from '$lib/cases/case-views';
@@ -18,6 +19,9 @@
 	export let checked: ReadonlySet<string> | null = null;
 	export let onCheck: (id: string, on: boolean) => void = () => {};
 	export let onCheckAll: (on: boolean) => void = () => {};
+	/** Priority values the client can pick; empty = read only. */
+	export let priorityOptions: readonly string[] = [];
+	export let onPriorityChanged: () => Promise<unknown> = async () => {};
 
 	$: shown = CASE_COLUMNS.filter((c) => columns.includes(c.id));
 	$: checkedCount = checked ? cases.filter((c) => checked.has(c.Id)).length : 0;
@@ -103,7 +107,10 @@
 						{:else if col.id === 'status'}
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 						{:else if col.id === 'priority'}
-							<td class:high={c.Priority?.toLowerCase() === 'high'}>{c.Priority ?? '—'}</td>
+							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+							<td on:click|stopPropagation>
+								<PriorityPicker item={c} options={priorityOptions} onChanged={onPriorityChanged} />
+							</td>
 						{:else if col.id === 'opened'}
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 						{:else if col.id === 'modified'}
@@ -159,7 +166,6 @@
 		font-weight: 600;
 	}
 	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
-	.high { color: #b91c1c; font-weight: 700; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {
