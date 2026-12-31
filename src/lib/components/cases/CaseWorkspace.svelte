@@ -6,6 +6,7 @@
 	 * actions relative to the current route, which must expose createCaseActions().
 	 * Hosts should key it by case id so no state carries over between cases.
 	 */
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import CaseTimeline from '$components/cases/CaseTimeline.svelte';
@@ -174,9 +175,9 @@
 			</div>
 			<dl class="case-refs">
 				<dt>Order ID</dt>
-				<dd>{data.case.orderId || '—'}</dd>
+				<dd><AmazonRef kind="order" value={data.case.orderId} marketplaces={data.storeMarketplaces} /></dd>
 				<dt>ASIN</dt>
-				<dd>{data.case.asin || '—'}</dd>
+				<dd><AmazonRef kind="asin" value={data.case.asin} marketplaces={data.storeMarketplaces} /></dd>
 			</dl>
 			<CasePriority
 				priority={data.case.Priority}

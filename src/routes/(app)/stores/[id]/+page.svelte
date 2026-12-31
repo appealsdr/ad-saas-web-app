@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { ISSUE_FILTERS, matchesIssueFilter, type IssueFilter } from '$lib/cases/case-list';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
@@ -395,8 +396,8 @@
 								<strong>{c.CaseNumber}</strong>
 								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
-							<td>{c.orderId ?? '—'}</td>
-							<td>{c.asin ?? '—'}</td>
+							<td><AmazonRef kind="order" value={c.orderId} marketplaces={data.store.marketplaces} /></td>
+							<td><AmazonRef kind="asin" value={c.asin} marketplaces={data.store.marketplaces} /></td>
 							<td>{c.recordTypeName ?? '—'}</td>
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 							<td>{c.assigneeName ?? '—'}{#if c.assigneeIsDefault}<span class="muted-sm" title="Not assigned explicitly"> (default)</span>{/if}</td>

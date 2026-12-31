@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import Topbar from '$components/layout/Topbar.svelte';
 	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import type { PageData } from './$types';
@@ -208,8 +209,8 @@
 						>
 							<td class="mono">{c.CaseNumber}</td>
 							<td>{c.Subject ?? '—'}</td>
-							<td class="mono">{c.orderId ?? '—'}</td>
-							<td class="mono">{c.asin ?? '—'}</td>
+							<td class="mono"><AmazonRef kind="order" value={c.orderId} /></td>
+							<td class="mono"><AmazonRef kind="asin" value={c.asin} /></td>
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 							<td>{fmtDateTime(c.LastModifiedDate)}</td>
 						</tr>

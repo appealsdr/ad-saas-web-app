@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** The full Cases table. Rows open the canonical case page. */
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import { goto } from '$app/navigation';
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
@@ -99,9 +100,9 @@
 								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
 						{:else if col.id === 'orderId'}
-							<td class="ref">{c.orderId ?? '—'}</td>
+							<td class="ref"><AmazonRef kind="order" value={c.orderId} marketplaces={c.storeMarketplaces} /></td>
 						{:else if col.id === 'asin'}
-							<td class="ref">{c.asin ?? '—'}</td>
+							<td class="ref"><AmazonRef kind="asin" value={c.asin} marketplaces={c.storeMarketplaces} /></td>
 						{:else if col.id === 'service'}
 							<td>{c.recordTypeName ?? '—'}</td>
 						{:else if col.id === 'status'}
