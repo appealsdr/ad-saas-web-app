@@ -11,7 +11,7 @@
  * saved yet (`types=` / `status=` / `sfstatus=`). A draft key that equals the
  * view's own value is dropped from the URL.
  */
-import { DEFAULT_VIEW_ID, filterIssues, type CaseViewMode, type IssueRow } from './case-list';
+import { DEFAULT_VIEW_ID, filterIssues, type CaseViewMode, type IssueRow, type SearchableCase } from './case-list';
 import {
 	STATUS_GROUPS,
 	caseStatusGroup,
@@ -31,7 +31,7 @@ export { DEFAULT_VIEW_ID, STATUS_GROUPS, statusGroupLabel, statusGroupOf, type S
 // ─── Columns ────────────────────────────────────────────────────────────
 
 export type CaseColumnId =
-	| 'number' | 'subject' | 'orderId' | 'asin' | 'service' | 'status' | 'opened' | 'modified' | 'store';
+	| 'number' | 'subject' | 'orderId' | 'asin' | 'service' | 'status' | 'priority' | 'opened' | 'modified' | 'store';
 
 export const CASE_COLUMNS: readonly { id: CaseColumnId; label: string }[] = [
 	{ id: 'number', label: 'Case #' },
@@ -40,6 +40,7 @@ export const CASE_COLUMNS: readonly { id: CaseColumnId; label: string }[] = [
 	{ id: 'asin', label: 'ASIN' },
 	{ id: 'service', label: 'Service' },
 	{ id: 'status', label: 'Status' },
+	{ id: 'priority', label: 'Priority' },
 	{ id: 'opened', label: 'Opened' },
 	{ id: 'modified', label: 'Last modified' },
 	{ id: 'store', label: 'Store' }
@@ -101,12 +102,13 @@ export function matchesFilters(c: Filterable, f: CaseViewFilters): boolean {
 }
 
 /** Filters first, then the search box. */
-export function applyFilters<T extends Filterable & Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'>>(
+export function applyFilters<T extends Filterable & SearchableCase>(
 	issues: T[],
 	filters: CaseViewFilters,
-	query: string
+	query: string,
+	alsoMatched?: ReadonlySet<string>
 ): T[] {
-	return filterIssues(issues.filter((c) => matchesFilters(c, filters)), 'all', query);
+	return filterIssues(issues.filter((c) => matchesFilters(c, filters)), 'all', query, alsoMatched);
 }
 
 export function countForFilters(issues: readonly Filterable[], filters: CaseViewFilters): number {
@@ -177,12 +179,13 @@ export function toggleStatus(view: CaseView, filters: CaseViewFilters, group: St
 
 /** Count per status group among cases that match everything except the status filter. */
 export function countByStatusGroup(
-	issues: readonly (Filterable & Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'>)[],
+	issues: readonly (Filterable & SearchableCase)[],
 	filters: CaseViewFilters,
-	query: string
+	query: string,
+	alsoMatched?: ReadonlySet<string>
 ): Record<StatusGroup, number> {
 	const counts = emptyGroupCounts();
-	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query)) counts[caseStatusGroup(c)]++;
+	for (const c of applyFilters([...issues], { ...filters, statuses: [] }, query, alsoMatched)) counts[caseStatusGroup(c)]++;
 	return counts;
 }
 

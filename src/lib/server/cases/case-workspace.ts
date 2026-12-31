@@ -65,6 +65,7 @@ import {
 import { inviteAssistant } from '$lib/server/account/contacts';
 import { sendCaseAssignedEmail } from '$lib/server/salesforce/email';
 import { canManageAccountContacts } from '$lib/server/auth/roles';
+import { casePriorityOptions, setCasePriority } from '$lib/server/salesforce/case-priority';
 import { getClientTodo, isCaseReadyForTechnician, notifyTechnician } from '$lib/server/salesforce/case-auto-status';
 import { getStoreAccessToken } from '$lib/server/spapi';
 import { getAsinAverageDailyRevenue } from '$lib/server/spapi_reports';
@@ -357,6 +358,7 @@ export async function loadCaseWorkspace(user: CaseUser, storeId: string, caseId:
 
 	return {
 		clientTodo,
+		priorityOptions: await casePriorityOptions(ctx),
 		assignee,
 		assignableContacts: assignable.map((c) => ({ contactId: c.contactId, name: c.name, role: c.role })),
 		viewerContactId: viewer?.contactId ?? null,
@@ -530,6 +532,16 @@ export function createCaseActions<P extends Partial<Record<string, string>> & { 
 				});
 			}
 			return { assignSuccess: `Case assigned to ${result.assignee.name}.` };
+		}),
+
+		/** The client marks how urgent the case is for them (Case.Priority). */
+		set_priority: action('priorityError', async ({ request, user, storeId, caseId }) => {
+			const store = await requireCaseAccess(user, storeId, caseId);
+			if (!store) return fail(502, { priorityError: UNVERIFIED_MESSAGE });
+			const priority = String((await request.formData()).get('priority') ?? '');
+			const result = await setCasePriority(caseId, priority, { userId: user.id, accountId: store.account_id });
+			if (!result.ok) return fail(result.status, { priorityError: result.error });
+			return { prioritySuccess: `Priority set to ${priority}.` };
 		}),
 
 		/** The client's "Notify technician": a case waiting on them moves to In Progress - Tech. */

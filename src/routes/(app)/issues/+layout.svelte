@@ -55,6 +55,7 @@
 		type CaseViewInput,
 		type StatusGroup
 	} from '$lib/cases/case-views';
+	import { createCaseTextSearch } from '$lib/cases/text-search';
 	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
 	import { refreshCaseData } from '$lib/cases/refresh-client';
 	import { exportFormat, exportListQuery, hasDateRanges, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
@@ -128,8 +129,14 @@
 		goto(`${target.pathname}${target.search}`, REPLACE);
 	}
 
+	// ── Descriptions and messages are searched on the server ──
+	const textSearch = createCaseTextSearch();
+	$: if (mounted) textSearch.run(query);
+	onDestroy(textSearch.stop);
+	$: matched = $textSearch.ids;
+
 	// ── Derived list ──
-	$: visible = filterByAssignee(applyFilters(issues, filters, query), assignee, myContactId);
+	$: visible = filterByAssignee(applyFilters(issues, filters, query, matched), assignee, myContactId);
 	$: assigneePeople = assigneeOptions(issues);
 	$: assigneeCounts = {
 		me: filterByAssignee(issues, 'me', myContactId).length,
@@ -138,7 +145,7 @@
 	// Worth showing once the team has more than one person (never for an assistant: they see only their own).
 	$: showAssignee = !data.isAssistant && assigneePeople.length > 0;
 	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
-	$: statusCounts = countByStatusGroup(issues, filters, query);
+	$: statusCounts = countByStatusGroup(issues, filters, query, matched);
 	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
 	// Only the statuses this view's groups can show (Open view: Draft … Waiting on Amazon).
 	$: exactOptions = exactStatusOptions(availableStatuses(activeView), issues, filters.sfStatuses);
@@ -357,7 +364,7 @@
 	function reconcile() {
 		reconcileQueued = false;
 		// Wait until the URL, the search box and the route agree with each other.
-		if (!mounted || !urlView || get(navigating)?.to || query !== urlQuery) return;
+		if (!mounted || !urlView || get(navigating)?.to || query !== urlQuery || get(textSearch).pending) return;
 		if (view === 'table' && routeCaseId) return;
 		// Nothing has ever loaded: no basis for moving the selection.
 		if (data.storesError && issues.length === 0) return;

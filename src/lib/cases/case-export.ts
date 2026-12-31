@@ -9,6 +9,7 @@
  * query. Statuses read as the list shows them (case-status: group label, never the raw
  * Salesforce value). The dialog's Opened / Closed date ranges then narrow those rows.
  */
+import { caseTitle } from './case-list';
 import type { IssueRow } from './case-list';
 import { caseStatusBadge } from './case-status';
 import {
@@ -282,6 +283,8 @@ export interface ExportRowOptions {
 	dates?: ExportDateRanges | null;
 	/** Time zone the dates are read in (default UTC). */
 	timeZone?: string;
+	/** Ids the search also matched by description or messages. */
+	matched?: ReadonlySet<string>;
 }
 
 type Selectable = Parameters<typeof applyFilters>[0][number] & Pick<IssueRow, 'Id'> & DatedRow;
@@ -296,7 +299,7 @@ export function selectExportRows<T extends Selectable>(
 	issues: T[],
 	views: readonly CaseView[],
 	list: URLSearchParams,
-	{ ids, dates, timeZone = 'UTC' }: ExportRowOptions = {}
+	{ ids, dates, timeZone = 'UTC', matched }: ExportRowOptions = {}
 ): { ok: true; value: ExportSelection<T> } | { ok: false; status: number; error: string } {
 	const requested = list.get('v');
 	const viewId = resolveViewId(views, list);
@@ -305,7 +308,7 @@ export function selectExportRows<T extends Selectable>(
 	const view = findView(views, viewId);
 	const filters = effectiveFilters(view, normalizeDraft(view, parseDraft(list)));
 	const query = list.get('q') ?? '';
-	const inViewRows = applyFilters(issues, filters, query);
+	const inViewRows = applyFilters(issues, filters, query, matched);
 
 	let rows = inViewRows;
 	if (ids) {
@@ -332,7 +335,8 @@ export type ExportRow = Pick<
 	IssueRow,
 	| 'CaseNumber' | 'Subject' | 'orderId' | 'asin' | 'recordTypeName' | 'Status' | 'isClosed'
 	| 'CreatedDate' | 'LastModifiedDate' | 'ClosedDate' | 'storeName' | 'localStoreId'
->;
+> &
+	Partial<Pick<IssueRow, 'customSubject' | 'Priority' | 'assigneeName'>>;
 
 /** A cell: text, or a calendar date (in the export's time zone). */
 export type ExportCell = { kind: 'text'; text: string } | { kind: 'date'; date: { y: number; m: number; d: number } | null };
@@ -375,7 +379,8 @@ export function exportCell(c: ExportRow, column: CaseColumnId, timeZone: string)
 	const text = (v: string | null | undefined): ExportCell => ({ kind: 'text', text: v ?? '' });
 	switch (column) {
 		case 'number': return text(c.CaseNumber);
-		case 'subject': return text(c.Subject);
+		case 'subject': return text(caseTitle(c));
+		case 'priority': return text(c.Priority ?? null);
 		case 'orderId': return text(c.orderId);
 		case 'asin': return text(c.asin);
 		case 'service': return text(c.recordTypeName);

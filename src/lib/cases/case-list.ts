@@ -42,20 +42,35 @@ export function matchesIssueFilter(c: CaseStatusFields, filter: IssueFilter): bo
 	return filter === 'all' || caseStatusGroup(c) === filter;
 }
 
-type SearchableCase = CaseStatusFields & Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'>;
+/** The case's title: Subject__c, else the standard Subject. */
+export function caseTitle(c: { Subject: string | null; customSubject?: string | null }): string | null {
+	return c.customSubject?.trim() || c.Subject || null;
+}
 
-/** Status group + case-insensitive search over case number, subject and store name. */
-export function filterIssues<T extends SearchableCase>(issues: T[], filter: IssueFilter, query: string): T[] {
+export type SearchableCase = CaseStatusFields &
+	Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'> &
+	Partial<Pick<IssueRow, 'Id' | 'customSubject' | 'Priority' | 'recordTypeName' | 'orderId' | 'asin' | 'assigneeName'>>;
+
+/**
+ * Status group + case-insensitive search over the case's fields. `alsoMatched` holds the ids the server
+ * found by description or messages (/api/cases/search), which the browser does not have.
+ */
+export function filterIssues<T extends SearchableCase>(
+	issues: T[],
+	filter: IssueFilter,
+	query: string,
+	alsoMatched?: ReadonlySet<string>
+): T[] {
 	const q = query.toLowerCase();
 	const searching = query.trim() !== '';
 	return issues.filter((c) => {
 		if (!matchesIssueFilter(c, filter)) return false;
 		if (!searching) return true;
-		return (
-			c.CaseNumber.toLowerCase().includes(q) ||
-			(c.Subject ?? '').toLowerCase().includes(q) ||
-			(c.storeName ?? '').toLowerCase().includes(q)
-		);
+		if (c.Id && alsoMatched?.has(c.Id)) return true;
+		return [
+			c.CaseNumber, c.customSubject, c.Subject, c.storeName, c.Status, c.Priority,
+			c.recordTypeName, c.orderId, c.asin, c.assigneeName
+		].some((v) => !!v && v.toLowerCase().includes(q));
 	});
 }
 

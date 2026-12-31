@@ -45,9 +45,11 @@
 			{/if}
 		</div>
 
+		<a class="btn btn-primary btn-lg connect" href={data.sellerUrl} target="_blank" rel="noopener noreferrer">Connect SPN ↗</a>
+
 		<ol class="steps">
 			<li>Watch the video.</li>
-			<li>Press <strong>Connect SPN</strong> (bottom right) to open Amazon Seller Central, and follow the same steps for <strong>{data.store.name}</strong>.</li>
+			<li>Press <strong>Connect SPN</strong> below the video to open Amazon Seller Central, and follow the same steps for <strong>{data.store.name}</strong>.</li>
 			<li>Come back to this page and confirm below.</li>
 		</ol>
 	</div>
@@ -70,11 +72,10 @@
 		{/if}
 	</div>
 
-	<a class="btn btn-primary btn-lg connect" href={data.sellerUrl} target="_blank" rel="noopener noreferrer">Connect SPN ↗</a>
 </div>
 
 <style>
-	.content-area { flex: 1; overflow-y: auto; padding: 22px 26px 96px; }
+	.content-area { flex: 1; overflow-y: auto; padding: 22px 26px; }
 	.card, .alert { max-width: 860px; margin-bottom: 16px; }
 	.lead { margin: 0 0 14px; font-size: 14px; color: var(--grey-text); }
 	.video { aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #0f172a; }
@@ -82,6 +83,6 @@
 	.video-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #cbd5e1; font-size: 14px; }
 	.video-empty span { font-size: 40px; }
 	.steps { margin: 16px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.9; }
-	.connect { position: fixed; right: 24px; bottom: 24px; z-index: 40; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.28); }
+	.connect { display: inline-block; margin-top: 14px; }
 	.check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 14px; font-size: 14px; }
 </style>

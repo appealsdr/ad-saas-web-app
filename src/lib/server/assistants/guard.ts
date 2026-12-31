@@ -24,7 +24,7 @@ const ALLOWED_PREFIXES = [
 const BLOCKED_STORE_SUBPAGES = new Set(['spn', 'services', 'subscriptions']);
 
 /** Form actions on /stores/[id] an assistant may submit (chat, files). */
-const ALLOWED_STORE_ACTIONS = new Set(['post_message', 'mark_read', 'upload_doc', 'clear_doc', 'send_message']);
+const ALLOWED_STORE_ACTIONS = new Set(['post_message', 'mark_read', 'upload_doc', 'clear_doc', 'send_message', 'set_priority']);
 
 export type GuardResult = { allow: true } | { allow: false; redirectTo: string | null };
 

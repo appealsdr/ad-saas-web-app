@@ -7,7 +7,7 @@
 	 */
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
-	import type { IssueRow } from '$lib/cases/case-list';
+	import { caseTitle, type IssueRow } from '$lib/cases/case-list';
 	import { isClosedCase } from '$lib/cases/case-status';
 
 	export let cases: IssueRow[] = [];
@@ -41,7 +41,7 @@
 				>
 					<span class="num">{c.CaseNumber}</span>
 					<span class="service">{c.recordTypeName ?? '—'}</span>
-					<span class="subject" title={c.Subject ?? undefined}>{c.Subject ?? '—'}</span>
+					<span class="subject" title={caseTitle(c) ?? undefined}>{caseTitle(c) ?? '—'}</span>
 					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store">{c.storeName ?? '—'}</span>
 					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
@@ -50,7 +50,7 @@
 				<div class="row disabled">
 					<span class="num">{c.CaseNumber}</span>
 					<span class="service">{c.recordTypeName ?? '—'}</span>
-					<span class="subject" title={c.Subject ?? undefined}>{c.Subject ?? '—'}</span>
+					<span class="subject" title={caseTitle(c) ?? undefined}>{caseTitle(c) ?? '—'}</span>
 					<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 					<span class="store orphan">Unlinked store</span>
 					<span class="status"><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></span>
