@@ -32,6 +32,8 @@
 		writeStoredView,
 		assigneeOptions,
 		filterByAssignee,
+		filterByPriority,
+		parsePriorities,
 		type CaseViewMode,
 		type IssueRow
 	} from '$lib/cases/case-list';
@@ -55,8 +57,9 @@
 		type CaseViewInput,
 		type StatusGroup
 	} from '$lib/cases/case-views';
+	import { createCaseTextSearch } from '$lib/cases/text-search';
 	import { ISSUES_DEPENDENCY, startVisiblePolling, watchFocusRevalidation } from '$lib/cases/refresh';
-	import { refreshCaseData } from '$lib/cases/refresh-client';
+	import { refreshAfterCaseMutation, refreshCaseData } from '$lib/cases/refresh-client';
 	import { exportFormat, exportListQuery, hasDateRanges, type ExportChoice, type ExportFormat } from '$lib/cases/case-export';
 	import { browserTimeZone, downloadCaseExport } from '$lib/cases/case-export-client';
 	import type { LayoutData } from './$types';
@@ -93,6 +96,7 @@
 	$: view = resolveViewMode({ urlView, stored, hasCaseRoute: !!routeCaseId, viewLayout: activeView.layout });
 	$: urlQuery = params.get('q') ?? '';
 	$: assignee = params.get('as') ?? 'all';
+	$: priorities = parsePriorities(params.get('priority'));
 	$: myContactId = data.myContactId ?? null;
 	// Without `view` in the URL the choice depends on localStorage: wait for the browser.
 	$: ready = mounted || urlView !== null;
@@ -128,8 +132,23 @@
 		goto(`${target.pathname}${target.search}`, REPLACE);
 	}
 
+	// ── Descriptions and messages are searched on the server ──
+	const textSearch = createCaseTextSearch();
+	$: if (mounted) textSearch.run(query);
+	onDestroy(textSearch.stop);
+	$: matched = $textSearch.ids;
+
 	// ── Derived list ──
-	$: visible = filterByAssignee(applyFilters(issues, filters, query), assignee, myContactId);
+	$: visible = filterByPriority(
+		filterByAssignee(applyFilters(issues, filters, query, matched), assignee, myContactId),
+		priorities
+	);
+	// The client's picklist; read-only users still get chips for the values on their cases.
+	$: priorityChips = data.priorityOptions?.length
+		? data.priorityOptions
+		: [...new Set(issues.map((c) => c.Priority).filter((p): p is string => !!p))];
+	$: inView = applyFilters(issues, filters, query, matched);
+	$: priorityCounts = Object.fromEntries(priorityChips.map((p) => [p, filterByPriority(inView, [p]).length]));
 	$: assigneePeople = assigneeOptions(issues);
 	$: assigneeCounts = {
 		me: filterByAssignee(issues, 'me', myContactId).length,
@@ -138,7 +157,7 @@
 	// Worth showing once the team has more than one person (never for an assistant: they see only their own).
 	$: showAssignee = !data.isAssistant && assigneePeople.length > 0;
 	$: viewCounts = Object.fromEntries(views.map((v) => [v.id, countForFilters(issues, v)]));
-	$: statusCounts = countByStatusGroup(issues, filters, query);
+	$: statusCounts = countByStatusGroup(filterByPriority(issues, priorities), filters, query, matched);
 	$: serviceOptions = recordTypeOptions(issues, [...filters.recordTypes, ...views.flatMap((v) => v.recordTypes)]);
 	// Only the statuses this view's groups can show (Open view: Draft … Waiting on Amazon).
 	$: exactOptions = exactStatusOptions(availableStatuses(activeView), issues, filters.sfStatuses);
@@ -148,14 +167,14 @@
 	$: rememberedCaseId = view === 'split' ? activeCaseId : params.get('case');
 	$: detailLoading = !!pendingCaseId && pendingCaseId !== routeCaseId;
 	$: splitHref = (caseId: string) =>
-		caseListHref({ view: 'split', viewId: activeView.id, draft, query, caseId, assignee });
+		caseListHref({ view: 'split', viewId: activeView.id, draft, query, caseId, assignee, priorities });
 
 	/** Navigate in place, keeping view, unsaved filters, search and remembered case unless overridden. */
 	function go(over: Partial<Parameters<typeof caseListHref>[0]> = {}) {
 		clearTimeout(searchTimer);
 		committedQuery = query;
 		return goto(
-			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, assignee, ...over }),
+			caseListHref({ view, viewId: activeView.id, draft, query, caseId: rememberedCaseId, assignee, priorities, ...over }),
 			IN_PLACE
 		);
 	}
@@ -178,6 +197,8 @@
 	const onClearStatus = () => withDraft({ statuses: activeView.statuses });
 	const onServices = (types: string[]) => withDraft({ recordTypes: types });
 	const onAssignee = (value: string) => go({ assignee: value });
+	const onTogglePriority = (p: string) =>
+		go({ priorities: priorities.includes(p) ? priorities.filter((x) => x !== p) : [...priorities, p] });
 	const onExactStatuses = (sfStatuses: string[]) => withDraft({ sfStatuses: normalizeExactStatuses(sfStatuses) });
 
 	// ── Saved views: create / update / delete ──
@@ -328,7 +349,11 @@
 		assigneePeople,
 		assigneeCounts,
 		showAssignee,
-		onAssignee
+		onAssignee,
+		priorityChips,
+		priorityCounts,
+		priorities,
+		onTogglePriority
 	};
 
 	// ── Keep the URL explicit and consistent with the route ──
@@ -338,7 +363,7 @@
 		if (!explicit) stored = readStoredView(storage);
 		const next = resolveViewMode({ urlView: explicit, stored, hasCaseRoute: !!caseId, viewLayout: activeView.layout });
 		goto(
-			caseListHref({ view: next, viewId: activeView.id, draft, query, caseId: caseId ?? params.get('case'), assignee }),
+			caseListHref({ view: next, viewId: activeView.id, draft, query, caseId: caseId ?? params.get('case'), assignee, priorities }),
 			REPLACE
 		);
 	}
@@ -357,7 +382,7 @@
 	function reconcile() {
 		reconcileQueued = false;
 		// Wait until the URL, the search box and the route agree with each other.
-		if (!mounted || !urlView || get(navigating)?.to || query !== urlQuery) return;
+		if (!mounted || !urlView || get(navigating)?.to || query !== urlQuery || get(textSearch).pending) return;
 		if (view === 'table' && routeCaseId) return;
 		// Nothing has ever loaded: no basis for moving the selection.
 		if (data.storesError && issues.length === 0) return;
@@ -377,7 +402,7 @@
 				routeCaseId
 			);
 			if (routeCaseId && next !== routeCaseId) {
-				goto(caseListHref({ view, viewId: activeView.id, draft, query, caseId: next, assignee }), REPLACE);
+				goto(caseListHref({ view, viewId: activeView.id, draft, query, caseId: next, assignee, priorities }), REPLACE);
 				nowSelected = visible.find((c) => c.Id === next)?.CaseNumber ?? null;
 				selectionCleared = !next;
 			} else if (!routeCaseId && next && !narrow) {
@@ -460,6 +485,8 @@
 				{checked}
 				{onCheck}
 				{onCheckAll}
+				priorityOptions={data.priorityOptions}
+				onPriorityChanged={refreshAfterCaseMutation}
 			/>
 		{/if}
 	</div>
@@ -477,7 +504,13 @@
 				/>
 			</div>
 			{#if visible.length > 0}
-				<CaseCompactList cases={visible} selectedId={activeCaseId} hrefFor={splitHref} />
+				<CaseCompactList
+					cases={visible}
+					selectedId={activeCaseId}
+					hrefFor={splitHref}
+					priorityOptions={data.priorityOptions}
+					onPriorityChanged={refreshAfterCaseMutation}
+				/>
 			{/if}
 		</svelte:fragment>
 		<slot />

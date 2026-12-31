@@ -25,7 +25,7 @@ export const REPORT_TITLE = 'Cases report';
 
 /** Approximate widths in characters. */
 const XLSX_WIDTHS: Record<CaseColumnId, number> = {
-	number: 12, subject: 60, orderId: 22, asin: 14, service: 18, status: 20, opened: 12, modified: 14, store: 28
+	number: 12, subject: 60, orderId: 22, asin: 14, service: 18, status: 20, priority: 10, opened: 12, modified: 14, store: 28
 };
 /** Identifiers stay text, so Excel keeps their leading zeros. */
 const TEXT_FORMAT_COLUMNS = new Set<CaseColumnId>(['number', 'orderId', 'asin']);
@@ -83,7 +83,7 @@ export async function buildXlsx(doc: ExportDocument): Promise<Buffer> {
 
 /** Relative column widths on the page. */
 const PDF_WEIGHTS: Record<CaseColumnId, number> = {
-	number: 0.95, subject: 3, orderId: 1.85, asin: 1.15, service: 1.3, status: 1.35, opened: 0.95, modified: 1, store: 1.6
+	number: 0.95, subject: 3, orderId: 1.85, asin: 1.15, service: 1.3, status: 1.35, priority: 0.8, opened: 0.95, modified: 1, store: 1.6
 };
 const COLORS = { navy: '#1B2B4B', text: '#1F2937', muted: '#5B6578', line: '#D9DEE8', zebra: '#F5F7FB', white: '#FFFFFF' };
 const MARGIN = { top: 40, bottom: 46, left: 36, right: 36 };

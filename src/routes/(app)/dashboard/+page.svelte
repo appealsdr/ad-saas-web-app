@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import CaseStatusBadge from '$components/cases/CaseStatusBadge.svelte';
 	import CaseStepsCell from '$components/cases/CaseStepsCell.svelte';
@@ -224,8 +225,8 @@
 									<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 								</td>
 								<td>{c.storeName ?? '—'}</td>
-								<td class="muted-small">{c.orderId ?? '—'}</td>
-								<td class="muted-small">{c.asin ?? '—'}</td>
+								<td class="muted-small"><AmazonRef kind="order" value={c.orderId} /></td>
+								<td class="muted-small"><AmazonRef kind="asin" value={c.asin} /></td>
 								<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
 								<td class="muted-small">{fmtRelative(c.LastModifiedDate)}</td>
 							</tr>

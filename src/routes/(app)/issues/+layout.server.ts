@@ -25,6 +25,7 @@ import { isClosedCase } from '$lib/cases/case-status';
 import type { CaseView } from '$lib/cases/case-views';
 import { listCaseViews } from '$lib/server/cases/case-views';
 import { listAccountCases } from '$lib/server/cases/account-cases';
+import { casePriorityOptions } from '$lib/server/salesforce/case-priority';
 import { getContactForUser, isAssistantUser } from '$lib/server/assistants/access';
 
 /** Saved views never block the list: on failure the user just sees the standard views. */
@@ -72,7 +73,15 @@ async function loadIssues(userId: string) {
 	);
 	const issues: IssueRow[] = result.issues.map((c) => ({ ...c, steps: stepsByCase.get(c.Id) }));
 
-	return { issues, storesError: null, storesTotal: result.storesTotal, views: await viewsPromise, myContactId, isAssistant };
+	return {
+		issues,
+		storesError: null,
+		storesTotal: result.storesTotal,
+		views: await viewsPromise,
+		myContactId,
+		isAssistant,
+		priorityOptions: await casePriorityOptions({ userId, accountId: user.account_id })
+	};
 }
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {

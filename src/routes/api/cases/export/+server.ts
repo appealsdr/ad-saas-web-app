@@ -21,6 +21,7 @@ import {
 } from '$lib/cases/case-export';
 import { accountIdForUser, listCaseViews } from '$lib/server/cases/case-views';
 import { listAccountCases } from '$lib/server/cases/account-cases';
+import { matchCaseText } from '$lib/server/cases/case-search';
 import { buildPdf, buildXlsx } from '$lib/server/cases/case-export-files';
 import { logError, describeError } from '$lib/server/error_log';
 
@@ -42,7 +43,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const selection = selectExportRows(cases.issues, allViews(views), new URLSearchParams(req.list), {
 		ids: req.ids,
 		dates: req.dates,
-		timeZone
+		timeZone,
+		// The same description / message matches the list on screen includes.
+		matched: await matchCaseText(userId, accountId, cases.issues.map((c) => c.Id), new URLSearchParams(req.list).get('q') ?? '')
 	});
 	if (!selection.ok) throw error(selection.status, selection.error);
 	const sel = selection.value;

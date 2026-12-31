@@ -41,6 +41,11 @@
 	export let onClearStatus: () => void = () => {};
 	export let onServices: (types: string[]) => void = () => {};
 	export let onExactStatuses: (statuses: string[]) => void = () => {};
+	/** Priority values to filter by; empty hides the group. */
+	export let priorityChips: readonly string[] = [];
+	export let priorityCounts: Record<string, number> = {};
+	export let priorities: readonly string[] = [];
+	export let onTogglePriority: (priority: string) => void = () => {};
 	/** Opens the Export dialog; null hides the button. */
 	export let onExport: (() => void) | null = null;
 
@@ -96,7 +101,7 @@
 		<input
 			type="search"
 			class="form-control"
-			placeholder="Search by case #, subject, or store…"
+			placeholder="Search cases and messages…"
 			aria-label="Search cases"
 			value={query}
 			on:input={(e) => onSearch(e.currentTarget.value)}
@@ -149,6 +154,16 @@
 	{#if selected.length > 0}
 		<button type="button" class="link" on:click={onClearStatus}>Show all</button>
 	{/if}
+	{#if priorityChips.length > 0}
+		<div class="priority-group" role="group" aria-label="Filter by priority">
+			<span class="lbl">Priority</span>
+			{#each priorityChips as p (p)}
+				<button type="button" class="chip" class:on={priorities.includes(p)} aria-pressed={priorities.includes(p)} on:click={() => onTogglePriority(p)}>
+					{#if p.toLowerCase() === 'high'}<span class="flag" aria-hidden="true">⚑</span>{/if}{p}<span class="c">{priorityCounts[p] ?? 0}</span>
+				</button>
+			{/each}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -192,6 +207,9 @@
 	.segmented button.active { background: white; color: var(--navy); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
 
 	.status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+	.priority-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: 16px; padding-left: 16px; border-left: 1px solid var(--grey-line); }
+	.flag { color: var(--red); }
+	.chip.on .flag { color: white; }
 	.lbl { font-size: 12px; font-weight: 600; color: var(--grey-text); margin-right: 2px; }
 	.chip {
 		display: inline-flex; align-items: center; gap: 7px; background: white; color: var(--navy);

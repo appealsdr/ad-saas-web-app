@@ -1,9 +1,11 @@
 <script lang="ts">
 	/** The full Cases table. Rows open the canonical case page. */
+	import AmazonRef from '$lib/components/cases/AmazonRef.svelte';
 	import { goto } from '$app/navigation';
 	import CaseStatusBadge from './CaseStatusBadge.svelte';
 	import CaseStepsCell from './CaseStepsCell.svelte';
-	import { canonicalCaseHref, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
+	import PriorityPicker from './PriorityPicker.svelte';
+	import { canonicalCaseHref, caseTitle, fmtDateShort, type IssueRow } from '$lib/cases/case-list';
 	import { isClosedCase, isWaitingOnClientCase } from '$lib/cases/case-status';
 	import { ALL_COLUMNS, CASE_COLUMNS, type CaseColumnId } from '$lib/cases/case-views';
 
@@ -18,6 +20,9 @@
 	export let checked: ReadonlySet<string> | null = null;
 	export let onCheck: (id: string, on: boolean) => void = () => {};
 	export let onCheckAll: (on: boolean) => void = () => {};
+	/** Priority values the client can pick; empty = read only. */
+	export let priorityOptions: readonly string[] = [];
+	export let onPriorityChanged: () => Promise<unknown> = async () => {};
 
 	$: shown = CASE_COLUMNS.filter((c) => columns.includes(c.id));
 	$: checkedCount = checked ? cases.filter((c) => checked.has(c.Id)).length : 0;
@@ -91,17 +96,22 @@
 							</td>
 						{:else if col.id === 'subject'}
 							<td class="subject">
-								{c.Subject ?? '—'}
+								{caseTitle(c) ?? '—'}
 								<CaseStepsCell steps={c.steps} closed={isClosedCase(c)} />
 							</td>
 						{:else if col.id === 'orderId'}
-							<td class="ref">{c.orderId ?? '—'}</td>
+							<td class="ref"><AmazonRef kind="order" value={c.orderId} marketplaces={c.storeMarketplaces} /></td>
 						{:else if col.id === 'asin'}
-							<td class="ref">{c.asin ?? '—'}</td>
+							<td class="ref"><AmazonRef kind="asin" value={c.asin} marketplaces={c.storeMarketplaces} /></td>
 						{:else if col.id === 'service'}
 							<td>{c.recordTypeName ?? '—'}</td>
 						{:else if col.id === 'status'}
 							<td><CaseStatusBadge status={c.Status} isClosed={c.isClosed} /></td>
+						{:else if col.id === 'priority'}
+							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+							<td class="priority-cell" on:click|stopPropagation>
+								<PriorityPicker item={c} options={priorityOptions} onChanged={onPriorityChanged} />
+							</td>
 						{:else if col.id === 'opened'}
 							<td>{fmtDateShort(c.CreatedDate)}</td>
 						{:else if col.id === 'modified'}
@@ -157,6 +167,7 @@
 		font-weight: 600;
 	}
 	.ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
+	.priority-cell { white-space: nowrap; }
 	.case-link { color: inherit; text-decoration: none; }
 	.case-link:hover { text-decoration: underline; }
 	.subject {

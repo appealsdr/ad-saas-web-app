@@ -10,6 +10,8 @@ import type { CaseViewDraft } from './case-views';
 import { STATUS_GROUPS, caseStatusGroup, isStatusGroup, type CaseStatusFields, type StatusGroup } from './case-status';
 
 export interface IssueRow extends CaseSummaryWithStore {
+	/** The store's ';'-joined marketplace codes, for Amazon links. */
+	storeMarketplaces?: string | null;
 	localStoreId: string | null;
 	storeName: string | null;
 	/** Who the case is assigned to (explicit assignment, else the store's point of contact). */
@@ -42,20 +44,35 @@ export function matchesIssueFilter(c: CaseStatusFields, filter: IssueFilter): bo
 	return filter === 'all' || caseStatusGroup(c) === filter;
 }
 
-type SearchableCase = CaseStatusFields & Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'>;
+/** The case's title: Subject__c, else the standard Subject. */
+export function caseTitle(c: { Subject: string | null; customSubject?: string | null }): string | null {
+	return c.customSubject?.trim() || c.Subject || null;
+}
 
-/** Status group + case-insensitive search over case number, subject and store name. */
-export function filterIssues<T extends SearchableCase>(issues: T[], filter: IssueFilter, query: string): T[] {
+export type SearchableCase = CaseStatusFields &
+	Pick<IssueRow, 'CaseNumber' | 'Subject' | 'storeName'> &
+	Partial<Pick<IssueRow, 'Id' | 'customSubject' | 'Priority' | 'recordTypeName' | 'orderId' | 'asin' | 'assigneeName'>>;
+
+/**
+ * Status group + case-insensitive search over the case's fields. `alsoMatched` holds the ids the server
+ * found by description or messages (/api/cases/search), which the browser does not have.
+ */
+export function filterIssues<T extends SearchableCase>(
+	issues: T[],
+	filter: IssueFilter,
+	query: string,
+	alsoMatched?: ReadonlySet<string>
+): T[] {
 	const q = query.toLowerCase();
 	const searching = query.trim() !== '';
 	return issues.filter((c) => {
 		if (!matchesIssueFilter(c, filter)) return false;
 		if (!searching) return true;
-		return (
-			c.CaseNumber.toLowerCase().includes(q) ||
-			(c.Subject ?? '').toLowerCase().includes(q) ||
-			(c.storeName ?? '').toLowerCase().includes(q)
-		);
+		if (c.Id && alsoMatched?.has(c.Id)) return true;
+		return [
+			c.CaseNumber, c.customSubject, c.Subject, c.storeName, c.Status, c.Priority,
+			c.recordTypeName, c.orderId, c.asin, c.assigneeName
+		].some((v) => !!v && v.toLowerCase().includes(q));
 	});
 }
 
@@ -73,6 +90,18 @@ export function filterByAssignee<T extends Pick<IssueRow, 'assigneeContactId'>>(
 	if (filter === 'me') return issues.filter((c) => !!myContactId && c.assigneeContactId === myContactId);
 	if (filter === 'others') return issues.filter((c) => !!c.assigneeContactId && c.assigneeContactId !== myContactId);
 	return issues.filter((c) => c.assigneeContactId === filter);
+}
+
+/** The `priority` URL param: picklist values joined by `|`. */
+export function parsePriorities(value: string | null | undefined): string[] {
+	return [...new Set((value ?? '').split('|').map((v) => v.trim()).filter(Boolean))];
+}
+
+/** Cases with any of the chosen priorities; no choice = all. */
+export function filterByPriority<T extends { Priority?: string | null }>(issues: T[], selected: readonly string[]): T[] {
+	if (!selected.length) return issues;
+	const wanted = new Set(selected.map((p) => p.toLowerCase()));
+	return issues.filter((c) => !!c.Priority && wanted.has(c.Priority.toLowerCase()));
 }
 
 /** People cases are assigned to, for the filter dropdown. */
@@ -109,11 +138,13 @@ export interface CaseListState {
 	query: string;
 	/** Assignee filter (`me`, `others`, a contact id); omitted when everyone. */
 	assignee?: string;
+	/** Priority filter; omitted when any. */
+	priorities?: readonly string[];
 	/** Selected case: a path segment in split view, `?case=` (remembered only) in table view. */
 	caseId?: string | null;
 }
 
-export function caseListHref({ view, viewId, draft, query, caseId, assignee }: CaseListState): string {
+export function caseListHref({ view, viewId, draft, query, caseId, assignee, priorities }: CaseListState): string {
 	const params = new URLSearchParams({ view });
 	if (viewId && viewId !== DEFAULT_VIEW_ID) params.set('v', viewId);
 	if (draft?.statuses) params.set('status', draft.statuses.join(','));
@@ -121,6 +152,7 @@ export function caseListHref({ view, viewId, draft, query, caseId, assignee }: C
 	if (draft?.sfStatuses) params.set('sfstatus', draft.sfStatuses.join('|'));
 	if (query !== '') params.set('q', query);
 	if (assignee && assignee !== 'all') params.set('as', assignee);
+	if (priorities?.length) params.set('priority', priorities.join('|'));
 	if (view === 'table') {
 		if (caseId) params.set('case', caseId);
 		return `/issues?${params}`;

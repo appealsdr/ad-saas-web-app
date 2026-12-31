@@ -55,6 +55,8 @@ export interface CaseSummary {
 	Id: string;
 	CaseNumber: string;
 	Subject: string | null;
+	/** Case.Subject__c; shown instead of Subject when filled in. */
+	customSubject?: string | null;
 	Status: string;
 	/**
 	 * Case.IsClosed. How a status shows is decided by $lib/cases/case-status; this
@@ -88,6 +90,7 @@ interface CaseRow {
 	Id: string;
 	CaseNumber: string;
 	Subject: string | null;
+	Subject__c?: string | null;
 	Status: string;
 	IsClosed?: boolean;
 	Priority: string | null;
@@ -107,6 +110,16 @@ interface CaseDetailRow extends CaseRow {
 	ContactId: string | null;
 	OwnerId: string | null;
 	Estimated_Revenue_at_Risk__c: number | null;
+}
+
+/** Run a Case query with Subject__c, and without it in an org that doesn't have the field. */
+async function withSubjectField<T>(run: (field: string) => Promise<T>): Promise<T> {
+	try {
+		return await run(', Subject__c');
+	} catch (e) {
+		if (!(e instanceof SalesforceApiError) || e.errorCode !== 'INVALID_FIELD') throw e;
+		return run('');
+	}
 }
 
 /** Case-scoped alias of the context-neutral AppMessage (kept for compatibility). */
@@ -162,25 +175,25 @@ async function queryCasesWithStore(
 	operation: string,
 	logContext: Record<string, unknown>
 ): Promise<{ ok: true; cases: CaseSummaryWithStore[] } | { ok: false; error: string }> {
-	const soql = `
+	const soql = (subject: string) => `
 		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
 		       CreatedDate, LastModifiedDate, ClosedDate, RecordType.Name, Order_ID__c, ASIN__c,
-		       ${CASE_STORE_FIELD}
+		       ${CASE_STORE_FIELD}${subject}
 		FROM Case
 		WHERE ${where}
 		ORDER BY CreatedDate DESC
 		LIMIT 1000
 	`.trim();
 	try {
-		const result = await sfdcQuery<CaseRow & { Store__c: string | null }>(
-			soql,
-			{ paginate: true }
+		const result = await withSubjectField((subject) =>
+			sfdcQuery<CaseRow & { Store__c: string | null }>(soql(subject), { paginate: true })
 		);
 		const cases = result.records.map(
 			(r): CaseSummaryWithStore => ({
 				Id: r.Id,
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
+				customSubject: r.Subject__c ?? null,
 				Status: r.Status,
 				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
@@ -214,21 +227,22 @@ export async function listCasesForStore(
 	context: { userId?: string; accountId?: string } = {}
 ): Promise<{ ok: true; cases: CaseSummary[] } | { ok: false; error: string }> {
 	if (!isSalesforceId(sfdcStoreId)) return { ok: true, cases: [] };
-	const soql = `
+	const soql = (subject: string) => `
 		SELECT Id, CaseNumber, Subject, Status, IsClosed, Priority,
-		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c
+		       CreatedDate, LastModifiedDate, RecordType.Name, Order_ID__c, ASIN__c${subject}
 		FROM Case
 		WHERE ${CASE_STORE_FIELD} = ${soqlString(sfdcStoreId)}
 		ORDER BY CreatedDate DESC
 		LIMIT 500
 	`.trim();
 	try {
-		const result = await sfdcQuery<CaseRow>(soql, { paginate: true });
+		const result = await withSubjectField((subject) => sfdcQuery<CaseRow>(soql(subject), { paginate: true }));
 		const cases = result.records.map(
 			(r): CaseSummary => ({
 				Id: r.Id,
 				CaseNumber: r.CaseNumber,
 				Subject: r.Subject,
+				customSubject: r.Subject__c ?? null,
 				Status: r.Status,
 				isClosed: r.IsClosed === true,
 				Priority: r.Priority,
@@ -271,11 +285,11 @@ export async function fetchCase(
 	}
 	try {
 		// Use SOQL so we can pull RecordType.Name in one trip.
-		const soql = `
-			SELECT ${fields.join(', ')}, RecordType.Name
+		const soql = (subject: string) => `
+			SELECT ${fields.join(', ')}, RecordType.Name${subject}
 			FROM Case WHERE Id = ${soqlString(caseId)} LIMIT 1
 		`.trim();
-		const result = await sfdcQuery<CaseDetailRow>(soql);
+		const result = await withSubjectField((subject) => sfdcQuery<CaseDetailRow>(soql(subject)));
 		const row = result.records[0];
 		if (!row) return { ok: false, error: 'Case not found in Salesforce.', notFound: true };
 		return {
@@ -284,6 +298,7 @@ export async function fetchCase(
 				Id: row.Id,
 				CaseNumber: row.CaseNumber,
 				Subject: row.Subject,
+				customSubject: row.Subject__c ?? null,
 				Status: row.Status,
 				isClosed: row.IsClosed === true,
 				Priority: row.Priority,
